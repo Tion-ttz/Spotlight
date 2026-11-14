@@ -32,6 +32,7 @@
     <string name="open_settings">设置</string>
     <string name="floating_handle">悬浮把手</string>
     <string name="trigger_hint_title">如何呼出</string>
-    <string name="trigger_hint_lsposed">在 LSPosed 中启用本模块，作用域同时勾选「系统界面」和你的桌面，然后重启系统界面。之后在桌面或锁屏，除最顶部状态栏以外的任意位置向下滑即可呼出 Spotlight；从最顶部下滑仍然是打开通知栏。</string>
+    <string name="trigger_hint_lsposed">在 LSPosed 中启用本模块，作用域勾选你的桌面（系统界面不用勾），然后重启桌面。之后在桌面主屏幕，除最顶部状态栏以外的任意位置向下滑即可呼出 Spotlight；从最顶部下滑仍然是打开通知栏。文件夹、应用抽屉、最近任务、控制中心、锁屏都不会触发。</string>
     <string name="trigger_hint_fallback">没有 LSPosed 时，可打开悬浮把手或使用通知栏快捷开关。</string>
 </resources>
+

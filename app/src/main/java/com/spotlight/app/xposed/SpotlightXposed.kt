@@ -7,21 +7,20 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage
 /**
  * LSPosed 入口。
  *
- * 作用域（模块启动器里会自动勾选，可再手动添加）：
- * - com.android.systemui：锁屏所在的系统界面；
- * - 各类桌面/启动器：桌面下滑呼出。
+ * 只在「桌面（主屏幕）」生效：
+ * - 会注入各类桌面/启动器，但只有主屏幕（Workspace/CellLayout）上的下滑才触发；
+ * - 文件夹、应用抽屉、最近任务、弹出菜单、通知栏/控制中心/锁屏一律不触发。
  *
- * 手势逻辑见 [SwipeDownHook]：顶部状态栏以下任意位置下滑呼出 Spotlight，
- * 最顶部下滑仍然交给系统打开通知栏。
+ * 手势逻辑见 [SwipeDownHook]。
  */
 class SpotlightXposed : IXposedHookLoadPackage {
 
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         val pkg = lpparam.packageName
         when {
+            // 系统界面不再注入：控制中心、通知栏、锁屏里下滑不应该拉起 Spotlight
             pkg == SYSTEM_UI_PACKAGE -> {
-                XposedBridge.log("Spotlight: 注入系统界面")
-                SwipeDownHook.installInProcess("SystemUI", SwipeDownHook.Scope.SYSTEM_UI)
+                XposedBridge.log("Spotlight: 跳过系统界面（只在桌面主屏幕触发）")
             }
 
             isLauncherPackage(pkg) -> {

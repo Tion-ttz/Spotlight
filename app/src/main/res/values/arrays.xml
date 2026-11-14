@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- LSPosed 作用域：系统界面（锁屏）+ 常见桌面（桌面下滑呼出）。
+    <!-- LSPosed 作用域：只需勾选桌面/启动器（主屏幕手势）。
+         系统界面（com.android.systemui）不再需要，也不再支持锁屏/控制中心触发。
          LSPosed 只加载已安装的包，缺失的条目会被忽略；用户也可以手动添加自己的桌面。 -->
     <string-array name="xposed_scope">
-        <item>com.android.systemui</item>
         <item>com.android.launcher3</item>
         <item>com.android.launcher</item>
         <item>com.google.android.apps.nexuslauncher</item>

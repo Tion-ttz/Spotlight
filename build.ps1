@@ -62,7 +62,7 @@ $apk = Join-Path $root 'app\build\outputs\apk\debug\app-debug.apk'
 if (-not (Test-Path $apk)) { throw "未找到产物：$apk" }
 
 $outDir = Split-Path $root -Parent
-$out = Join-Path $outDir 'Spotlight-1.0-debug.apk'
+$out = Join-Path $outDir 'Spotlight-1.0.1-debug.apk'
 Copy-Item $apk $out -Force
 $size = [math]::Round((Get-Item $out).Length / 1MB, 2)
 Write-Host "==> 产物：$out ($size MB)" -ForegroundColor Green
@@ -71,3 +71,4 @@ if ($Install) {
     Write-Host '==> adb install -r' -ForegroundColor Cyan
     & adb install -r $out
 }
+

@@ -311,15 +311,15 @@ fun SettingsScreen(onBack: () -> Unit, onThemeChange: (ThemeMode) -> Unit = {}) 
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "在 LSPosed 中启用本模块，作用域同时勾选「系统界面（com.android.systemui）」" +
-                            "和你的桌面/启动器（如 Pixel Launcher、系统桌面），然后重启系统界面或重启手机。",
+                        text = "在 LSPosed 中启用本模块，作用域勾选你的桌面/启动器（如 com.miui.home、Pixel Launcher），" +
+                            "然后重启桌面或重启手机。系统界面不需要勾选。",
                         color = palette.textSecondary,
                         fontSize = 13.sp,
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "和 iPhone 一样：在桌面或锁屏，除最顶部状态栏以外的任意位置向下滑，即可呼出 Spotlight；" +
-                            "从最顶部下滑仍然打开通知栏。",
+                        text = "只在桌面主屏幕生效：除最顶部状态栏以外的任意位置向下滑即可呼出 Spotlight；" +
+                            "文件夹、应用抽屉、最近任务、通知栏/控制中心、锁屏都不会触发。",
                         color = palette.textSecondary,
                         fontSize = 13.sp,
                     )
@@ -389,12 +389,6 @@ fun SettingsScreen(onBack: () -> Unit, onThemeChange: (ThemeMode) -> Unit = {}) 
                 )
                 Divider()
                 DiagRow(
-                    title = "系统界面手势",
-                    value = diag.systemUi?.let { formatTime(it.time) } ?: "未检测到",
-                    detail = diag.systemUi?.detail ?: "还没收到系统界面进程的触摸事件",
-                )
-                Divider()
-                DiagRow(
                     title = "桌面手势",
                     value = diag.launcher?.let { formatTime(it.time) } ?: "未检测到",
                     detail = diag.launcher?.detail ?: "还没收到桌面进程的触摸事件",
@@ -418,8 +412,8 @@ fun SettingsScreen(onBack: () -> Unit, onThemeChange: (ThemeMode) -> Unit = {}) 
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                 ) {
                     Text(
-                        text = "看不到「已安装」就说明模块没注入到对应进程：确认 LSPosed 已启用模块、" +
-                            "作用域勾了系统界面和桌面，然后重启系统界面/桌面再回来刷新。",
+                        text = "看不到时间就说明模块没注入到桌面进程：确认 LSPosed 已启用模块、" +
+                            "作用域勾了你的桌面，然后重启桌面再回来刷新。",
                         color = palette.textTertiary,
                         fontSize = 11.sp,
                         modifier = Modifier.weight(1f),
@@ -466,7 +460,7 @@ fun SettingsScreen(onBack: () -> Unit, onThemeChange: (ThemeMode) -> Unit = {}) 
 
             SectionTitle("关于")
             Group {
-                ValueRow(title = "版本", value = "1.0", onClick = {})
+                ValueRow(title = "版本", value = "1.0.1", onClick = {})
                 Divider()
                 ValueRow(title = "离线词条", value = "$wordCount 条", onClick = {})
                 Divider()
@@ -846,3 +840,5 @@ fun SpotlightSettingsContent(onBack: () -> Unit, onThemeChange: (ThemeMode) -> U
         SettingsScreen(onBack = onBack, onThemeChange = onThemeChange)
     }
 }
+
+

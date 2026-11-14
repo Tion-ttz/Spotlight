@@ -108,9 +108,10 @@
         <meta-data android:name="xposedmodule" android:value="true" />
         <meta-data
             android:name="xposeddescription"
-            android:value="在桌面和锁屏（除最顶部状态栏外）向下滑，呼出半透明的 Spotlight 搜索。" />
+            android:value="在桌面主屏幕（除最顶部状态栏外）向下滑，呼出半透明的 Spotlight 搜索。" />
         <meta-data android:name="xposedminversion" android:value="82" />
         <meta-data android:name="xposedscope" android:resource="@array/xposed_scope" />
     </application>
 
 </manifest>
+

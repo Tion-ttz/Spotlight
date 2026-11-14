@@ -42,14 +42,22 @@ internal object SwipeDownHook {
         "(?i)(Bouncer|Password|Pattern|PinKeyboard|KeyguardPin|SimPin|VolumeDialog|UsbDialog|GlobalActions)",
     )
 
-    /** 通知栏 / 状态栏 / 控制中心 / 锁屏的根布局类名，只有这些窗口才接管。 */
+    /** 通知栏 / 状态栏 / 控制中心 / 锁屏的根布局类名（仅用于日志与诊断，不再接管）。 */
     private val SHADE_WINDOW_NAME = Regex(
         "(?i)(NotificationShade|StatusBarWindow|ControlCenter|ControlPanel|KeyguardRoot|KeyguardView)",
     )
 
-    /** 桌面自己的根布局类名。 */
-    private val LAUNCHER_WINDOW_NAME = Regex(
-        "(?i)(Launcher|Workspace|DragLayer|CellLayout|Home)",
+    /** 桌面主屏幕的特征视图：出现这些才认为是「桌面」。 */
+    private val LAUNCHER_HOME_VIEW = Regex("(?i)(Workspace|CellLayout|DragLayer)")
+
+    /**
+     * 这些场景即使根布局是桌面也不能触发：文件夹、应用抽屉、最近任务、选择器。
+     * 注意不要收「Popup/Dialog/Menu/SearchBar」这类在主屏幕布局里也常驻（但不可见）的类，
+     * 否则整个桌面都会被误判成弹窗。
+     */
+    private val BLOCKED_LAUNCHER_VIEW = Regex(
+        // FolderIcon 是桌面上的文件夹图标，必须放行；只拦真正展开的文件夹容器。
+        "(?i)(Folder(?!Icon)|AllApps|AppDrawer|AppsView|Drawer|RecentsView|RecentsContainer|WidgetPicker)",
     )
 
     /** 需要特殊处理：这些窗口类型（桌面窗口）允许接管。 */
@@ -166,13 +174,11 @@ internal object SwipeDownHook {
 
         private var lastDiagAt = 0L
         private var lastDiagKind = ""
-        private var lastLogAt = 0L
 
         private var lastDy = 0f
         private var lastMoveTime = 0L
         private var lastStartedBelowTop = false
         private var cachedContext: Context? = null
-        private var lastProbeAt = 0L
 
         fun onTouch(event: MotionEvent, root: View): Boolean {
             if (cancelling) return false
@@ -191,7 +197,8 @@ internal object SwipeDownHook {
                     downY = event.y
                     downTime = event.eventTime
                     cachedContext = root.context
-                    diagnose(root.context, kindFor(accepted), "root=${root.javaClass.simpleName}")
+                    val detail = "root=${root.javaClass.simpleName} views=${describeWindow(root)}"
+                    diagnose(root.context, kindFor(accepted), detail)
                     return false
                 }
 
@@ -224,6 +231,22 @@ internal object SwipeDownHook {
                 }
 
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    // 有些 ROM / 快速滑动时 MOVE 事件很稀疏，最后一次 MOVE 可能还没到阈值，
+                    // 但手指抬起时位移已经够了。这里用 ACTION_UP 的坐标做最终判定。
+                    if (event.actionMasked == MotionEvent.ACTION_UP && armed && !fired) {
+                        val dyUp = event.y - downY
+                        val dxUp = kotlin.math.abs(event.x - downX)
+                        val quick = event.eventTime - downTime < 900
+                        if (lastStartedBelowTop && quick && dyUp > threshold && dyUp > dxUp * 2.2f) {
+                            fired = true
+                            swallowing = true
+                            lastDy = dyUp
+                            diagnose(root.context, "trigger", "up from=$tag dy=$dyUp dx=$dxUp")
+                            launchWith(cachedContext ?: root.context)
+                            XposedBridge.log("Spotlight: [$tag] 抬起时触发 dy=$dyUp")
+                            return true
+                        }
+                    }
                     val consume = fired || swallowing
                     armed = false
                     fired = false
@@ -247,8 +270,9 @@ internal object SwipeDownHook {
             return true
         }
 
-        /** 桌面请求展开通知栏/控制中心时调用。 */
+        /** 桌面请求展开通知栏/控制中心时调用（只在桌面主屏幕上的下拉才接管）。 */
         fun onShadeExpansionRequested(): Boolean {
+            if (!armed) return false
             val context = cachedContext ?: return false
             val recent = System.currentTimeMillis() - lastMoveTime < 1500L
             if (!lastStartedBelowTop || !recent || lastDy < threshold * 0.5f) return false
@@ -268,11 +292,12 @@ internal object SwipeDownHook {
         private fun isGestureSurface(root: View): Boolean {
             if (containsSecureClass(root, 0)) return false
             return when (scope) {
-                // 系统界面：只认通知栏/状态栏/锁屏根布局，避免接管侧滑返回、音量条等窗口
-                Scope.SYSTEM_UI -> containsClassMatching(root, 0, SHADE_WINDOW_NAME)
-                // 桌面：根布局必须是桌面自己的视图（PopupWindow 也有 DecorView，但通常不含这些类名）
-                Scope.LAUNCHER -> containsClassMatching(root, 0, LAUNCHER_WINDOW_NAME) ||
-                    root.javaClass.simpleName == "DecorView"
+                // 只支持桌面（主屏幕）。系统界面（通知栏、控制中心、锁屏）一律不接管，
+                // 否则在控制中心里下滑也会把 Spotlight 拉起来。
+                Scope.SYSTEM_UI -> false
+                // 桌面：只要不是「正在展开的文件夹 / 应用抽屉 / 最近任务」就接受。
+                // 不再强制要求 Workspace 类名（MIUI 的层级和 AOSP 不同，容易误杀主屏幕）。
+                Scope.LAUNCHER -> !containsBlockedLauncherView(root)
             }
         }
 
@@ -286,12 +311,48 @@ internal object SwipeDownHook {
         private fun containsSecureClass(view: View, depth: Int): Boolean =
             containsClassMatching(view, depth, SECURE_WINDOW_NAME)
 
-        private fun containsClassMatching(view: View, depth: Int, pattern: Regex): Boolean {
-            if (depth > 4) return false
+        /** 只有「可见」的文件夹/抽屉/最近任务才算阻塞，避免主屏幕上常驻但隐藏的容器误判。 */
+        private fun containsBlockedLauncherView(view: View, depth: Int = 0): Boolean {
+            if (depth > 8) return false
+            if (view.isShown && BLOCKED_LAUNCHER_VIEW.containsMatchIn(view.javaClass.simpleName)) {
+                return true
+            }
+            val group = view as? android.view.ViewGroup ?: return false
+            for (i in 0 until group.childCount) {
+                if (containsBlockedLauncherView(group.getChildAt(i), depth + 1)) return true
+            }
+            return false
+        }
+
+        /** 诊断用：列出根布局下前几层有意义的视图类名，方便判断当前处于哪个界面。 */
+        private fun describeWindow(root: View): String {
+            val names = LinkedHashSet<String>()
+            fun walk(view: View, depth: Int) {
+                if (depth > 8 || names.size >= 12) return
+                val simple = view.javaClass.simpleName
+                if (simple.isNotEmpty() && simple != "FrameLayout" && simple != "LinearLayout" &&
+                    simple != "View" && simple != "ViewGroup"
+                ) {
+                    names.add(if (view.isShown) "$simple*" else simple)
+                }
+                val group = view as? android.view.ViewGroup ?: return
+                for (i in 0 until group.childCount) walk(group.getChildAt(i), depth + 1)
+            }
+            walk(root, 0)
+            return names.joinToString(",")
+        }
+
+        private fun containsClassMatching(
+            view: View,
+            depth: Int,
+            pattern: Regex,
+            maxDepth: Int = 6,
+        ): Boolean {
+            if (depth > maxDepth) return false
             if (pattern.containsMatchIn(view.javaClass.simpleName)) return true
             val group = view as? android.view.ViewGroup ?: return false
             for (i in 0 until group.childCount) {
-                if (containsClassMatching(group.getChildAt(i), depth + 1, pattern)) return true
+                if (containsClassMatching(group.getChildAt(i), depth + 1, pattern, maxDepth)) return true
             }
             return false
         }
@@ -305,7 +366,7 @@ internal object SwipeDownHook {
             screenHeight = metrics.heightPixels
             val id = resources.getIdentifier("status_bar_height", "dimen", "android")
             statusBarHeight = if (id > 0) resources.getDimensionPixelSize(id) else (24 * density).toInt()
-            threshold = 64 * density
+            threshold = 40 * density
             edgeMargin = 6 * density
             edgeGuard = 28 * density
             bottomGuard = 56 * density
