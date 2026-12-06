@@ -66,7 +66,9 @@ import com.spotlight.app.R
 import com.spotlight.app.core.SearchEngine
 import com.spotlight.app.search.DictionaryLookup
 import com.spotlight.app.search.OfflineWord
+import com.spotlight.app.search.OnlineSense
 import com.spotlight.app.search.Translation
+import com.spotlight.app.search.WordExplanation
 import com.spotlight.app.search.languageLabel
 import com.spotlight.app.ui.theme.Dimen
 import com.spotlight.app.ui.theme.LocalSpotlightPalette
@@ -100,8 +102,6 @@ fun SpotlightScreen(
 
     val engine = viewModel.prefs.searchEngine
     val showWebSearch = viewModel.prefs.webSearchEnabled
-    // 本机有没有装欧路词典：装了才显示「欧路」解释入口
-    val eudicReady = remember { viewModel.eudicAvailable() }
 
     Box(
         modifier = Modifier
@@ -215,7 +215,23 @@ fun SpotlightScreen(
                             DictionaryCard(
                                 lookup = dictionary,
                                 onWordClick = viewModel::onQueryChanged,
-                                onExplain = if (eudicReady) ({ word: String -> viewModel.explainWithEudic(word) }) else null,
+                                onExplain = viewModel::explainWord,
+                            )
+                            Spacer(Modifier.height(Dimen.SectionSpacing))
+                        }
+                    }
+
+                    // 「词语解释」：点词典卡片的「解释」或点译文里的单词后出现
+                    val explanation = results.explanation
+                    if (explanation != null) {
+                        item {
+                            SectionHeader(stringResource(R.string.section_explain))
+                            ExplanationCard(
+                                explanation = explanation,
+                                onCopy = {
+                                    copyToClipboard(context, explanationCopyText(explanation))
+                                },
+                                onDismiss = viewModel::dismissExplanation,
                             )
                             Spacer(Modifier.height(Dimen.SectionSpacing))
                         }
@@ -236,30 +252,8 @@ fun SpotlightScreen(
                             TranslationCard(
                                 translation = translation,
                                 onCopy = { copyToClipboard(context, translation.text) },
-                                onWordClick = if (eudicReady) ({ word: String -> viewModel.explainWithEudic(word) }) else null,
+                                onWordClick = viewModel::explainWord,
                             )
-                            Spacer(Modifier.height(Dimen.SectionSpacing))
-                        }
-                    }
-
-                    val eudicQuery = results.eudicQuery
-                    if (eudicQuery != null) {
-                        item {
-                            SectionHeader(stringResource(R.string.section_explain))
-                            SpotlightCard {
-                                SpotlightRow(onClick = { viewModel.explainWithEudic(eudicQuery) }) {
-                                    Text(
-                                        text = stringResource(R.string.eudic_peek_hint, eudicQuery),
-                                        color = palette.textPrimary,
-                                        fontSize = 15.sp,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Badge("欧路词典")
-                                }
-                            }
                             Spacer(Modifier.height(Dimen.SectionSpacing))
                         }
                     }
@@ -467,7 +461,7 @@ private fun CalculationCard(expression: String, result: String, onCopy: () -> Un
 private fun DictionaryCard(
     lookup: DictionaryLookup,
     onWordClick: (String) -> Unit,
-    onExplain: ((String) -> Unit)? = null,
+    onExplain: (String) -> Unit,
 ) {
     val palette = LocalSpotlightPalette.current
     val primary = lookup.primary
@@ -486,10 +480,8 @@ private fun DictionaryCard(
                     TextAction(stringResource(R.string.copy)) {
                         copyToClipboard(context, dictionaryCopyText(lookup))
                     }
-                    if (onExplain != null) {
-                        Spacer(Modifier.width(2.dp))
-                        TextAction(stringResource(R.string.explain_eudic)) { onExplain(primary.word) }
-                    }
+                    Spacer(Modifier.width(2.dp))
+                    TextAction(stringResource(R.string.explain_meaning)) { onExplain(primary.word) }
                     Spacer(Modifier.width(6.dp))
                     Badge(stringResource(R.string.dictionary_source_offline))
                 }
@@ -545,10 +537,8 @@ private fun DictionaryCard(
                     TextAction(stringResource(R.string.copy)) {
                         copyToClipboard(context, dictionaryCopyText(lookup))
                     }
-                    if (onExplain != null) {
-                        Spacer(Modifier.width(2.dp))
-                        TextAction(stringResource(R.string.explain_eudic)) { onExplain(online.word) }
-                    }
+                    Spacer(Modifier.width(2.dp))
+                    TextAction(stringResource(R.string.explain_meaning)) { onExplain(online.word) }
                     Spacer(Modifier.width(6.dp))
                     Badge(online.provider)
                 }
@@ -559,32 +549,7 @@ private fun DictionaryCard(
                         fontSize = 13.sp,
                     )
                 }
-                online.senses.take(3).forEach { sense ->
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = sense.partOfSpeech,
-                        color = palette.textTertiary,
-                        fontSize = 12.sp,
-                        fontStyle = FontStyle.Italic,
-                    )
-                    sense.definitions.take(2).forEach { definition ->
-                        Text(
-                            text = "· ${definition.definition}",
-                            color = palette.textPrimary,
-                            fontSize = 14.sp,
-                            modifier = Modifier.padding(top = 2.dp),
-                        )
-                        if (!definition.example.isNullOrBlank()) {
-                            Text(
-                                text = definition.example,
-                                color = palette.textTertiary,
-                                fontSize = 12.sp,
-                                fontStyle = FontStyle.Italic,
-                                modifier = Modifier.padding(start = 10.dp, top = 1.dp),
-                            )
-                        }
-                    }
-                }
+                SenseList(online.senses, maxSenses = 3, maxDefinitions = 2)
             }
         }
 
@@ -622,7 +587,7 @@ private fun DictionaryCard(
 private fun TranslationCard(
     translation: Translation,
     onCopy: () -> Unit,
-    onWordClick: ((String) -> Unit)? = null,
+    onWordClick: (String) -> Unit,
 ) {
     val palette = LocalSpotlightPalette.current
     SpotlightCard {
@@ -645,20 +610,12 @@ private fun TranslationCard(
                 )
             }
             Spacer(Modifier.height(8.dp))
-            if (onWordClick == null) {
-                Text(
-                    text = translation.text,
-                    color = palette.textPrimary,
-                    fontSize = 17.sp,
-                )
-            } else {
-                // 英文译文里的每个单词都可以点一下，交给欧路词典解释
-                Text(
-                    text = linkWords(translation.text, palette.accent, onWordClick),
-                    color = palette.textPrimary,
-                    fontSize = 17.sp,
-                )
-            }
+            // 英文译文里的每个单词都可以点一下，在应用内摊开它的解释
+            Text(
+                text = linkWords(translation.text, palette.accent, onWordClick),
+                color = palette.textPrimary,
+                fontSize = 17.sp,
+            )
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -671,6 +628,133 @@ private fun TranslationCard(
             }
         }
     }
+}
+
+/** 「词语解释」卡片：把意思完整摊开，含词性、多条释义和例句。 */
+@Composable
+private fun ExplanationCard(
+    explanation: WordExplanation,
+    onCopy: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalSpotlightPalette.current
+    val provider = if (explanation.provider.isBlank()) {
+        stringResource(R.string.dictionary_source_offline)
+    } else {
+        explanation.provider
+    }
+    SpotlightCard {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = explanation.word,
+                    color = palette.textPrimary,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (!explanation.isEmpty) {
+                    TextAction(stringResource(R.string.copy), onCopy)
+                }
+                TextAction(stringResource(R.string.collapse), onDismiss)
+                Spacer(Modifier.width(6.dp))
+                Badge(provider)
+            }
+            if (!explanation.phonetic.isNullOrBlank()) {
+                Text(
+                    text = "/${explanation.phonetic}/",
+                    color = palette.accent,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            if (explanation.isEmpty) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = stringResource(
+                        if (explanation.loading) R.string.explain_loading else R.string.explain_empty,
+                    ),
+                    color = if (explanation.loading) palette.textSecondary else palette.textTertiary,
+                    fontSize = 13.sp,
+                )
+            } else {
+                SenseList(explanation.senses, maxSenses = 4, maxDefinitions = 3)
+                if (explanation.loading) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = stringResource(R.string.explain_loading),
+                        color = palette.textTertiary,
+                        fontSize = 12.sp,
+                    )
+                }
+            }
+            if (!explanation.example.isNullOrBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = explanation.example,
+                    color = palette.textSecondary,
+                    fontSize = 13.sp,
+                    fontStyle = FontStyle.Italic,
+                )
+            }
+        }
+    }
+}
+
+/** 词性 + 释义 + 例句的统一排版，词典卡片和解释卡片共用。 */
+@Composable
+private fun SenseList(
+    senses: List<OnlineSense>,
+    maxSenses: Int,
+    maxDefinitions: Int,
+) {
+    val palette = LocalSpotlightPalette.current
+    senses.take(maxSenses).forEach { sense ->
+        Spacer(Modifier.height(8.dp))
+        if (sense.partOfSpeech.isNotBlank()) {
+            Text(
+                text = sense.partOfSpeech,
+                color = palette.textTertiary,
+                fontSize = 12.sp,
+                fontStyle = FontStyle.Italic,
+            )
+        }
+        sense.definitions.take(maxDefinitions).forEach { definition ->
+            Text(
+                text = "· ${definition.definition}",
+                color = palette.textPrimary,
+                fontSize = 14.sp,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+            if (!definition.example.isNullOrBlank()) {
+                Text(
+                    text = definition.example,
+                    color = palette.textTertiary,
+                    fontSize = 12.sp,
+                    fontStyle = FontStyle.Italic,
+                    modifier = Modifier.padding(start = 10.dp, top = 1.dp),
+                )
+            }
+        }
+    }
+}
+
+/** 把「词语解释」拼成可复制的纯文本。 */
+private fun explanationCopyText(explanation: WordExplanation): String {
+    val builder = StringBuilder(explanation.word)
+    if (!explanation.phonetic.isNullOrBlank()) builder.append(" /").append(explanation.phonetic).append('/')
+    explanation.senses.forEach { sense ->
+        builder.append('\n')
+        if (sense.partOfSpeech.isNotBlank()) builder.append(sense.partOfSpeech).append(' ')
+        sense.definitions.forEachIndexed { index, definition ->
+            if (index > 0) builder.append('；')
+            builder.append(definition.definition)
+        }
+    }
+    if (!explanation.example.isNullOrBlank()) builder.append('\n').append(explanation.example)
+    return builder.toString().trim()
 }
 
 /** 把英文文本里的单词做成可点击的链接，点一下调用 [onWordClick]。 */

@@ -19,11 +19,10 @@
     <string name="translation_source_online">MyMemory 翻译</string>
     <string name="translation_source_offline">离线词典</string>
     <string name="section_explain">词语解释</string>
-    <string name="explain_eudic">欧路</string>
-    <string name="eudic_peek_hint">已用欧路词典查看“%1$s”</string>
-    <string name="eudic_open">打开欧路词典</string>
-    <string name="eudic_missing">未安装欧路词典，已回退到内置词典</string>
-    <string name="eudic_tap_hint">点单词可用欧路词典解释</string>
+    <string name="explain_meaning">解释</string>
+    <string name="explain_loading">正在补全释义…</string>
+    <string name="explain_empty">没查到这个词语的释义，换一个词试试。</string>
+    <string name="collapse">收起</string>
     <string name="translation_loading">正在翻译…</string>
     <string name="dictionary_loading">正在查询…</string>
     <string name="offline_notice">网络不可用，已显示本地词典结果。</string>

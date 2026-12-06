@@ -10,10 +10,11 @@ import com.spotlight.app.search.AppRepository
 import com.spotlight.app.search.AppSearch
 import com.spotlight.app.search.Calculator
 import com.spotlight.app.search.DictionaryRepository
-import com.spotlight.app.search.Eudic
 import com.spotlight.app.search.SpotlightResults
 import com.spotlight.app.search.Translation
 import com.spotlight.app.search.Translator
+import com.spotlight.app.search.WordExplanation
+import com.spotlight.app.search.mergeExplanation
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,16 +42,13 @@ class SpotlightViewModel(application: Application) : AndroidViewModel(applicatio
     private val appRepository = AppRepository(context)
     private val dictionaryRepository = DictionaryRepository(context, prefs)
 
-    /** 本机是否装了欧路词典，影响翻译来源的兜底与解释入口。 */
-    private var eudicInstalled = Eudic.isInstalled(context)
-
     private val _state = MutableStateFlow(SpotlightUiState())
     val state: StateFlow<SpotlightUiState> = _state.asStateFlow()
 
     private var allApps: List<AppEntry> = emptyList()
     private var dictionaryJob: Job? = null
     private var translationJob: Job? = null
-    private var eudicJob: Job? = null
+    private var explainJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -72,7 +70,7 @@ class SpotlightViewModel(application: Application) : AndroidViewModel(applicatio
         if (query == _state.value.query) return
         dictionaryJob?.cancel()
         translationJob?.cancel()
-        eudicJob?.cancel()
+        explainJob?.cancel()
 
         val trimmed = query.trim()
         if (trimmed.isEmpty()) {
@@ -96,33 +94,20 @@ class SpotlightViewModel(application: Application) : AndroidViewModel(applicatio
         val offlineLookup = if (lookupDictionary) dictionaryRepository.offlineLookup(trimmed) else null
         val willQueryOnline = lookupDictionary && dictionaryRepository.shouldQueryOnline(trimmed)
         val dictionaryLoading = willQueryOnline && offlineLookup?.isEmpty != false
-        // 选了欧路但没装欧路时，退回「离线优先」，别让翻译整块消失
-        val translationMode = if (
-            prefs.translationMode == com.spotlight.app.core.TranslationMode.EUDIC && !eudicInstalled
-        ) {
-            com.spotlight.app.core.TranslationMode.OFFLINE_FIRST
-        } else {
-            prefs.translationMode
-        }
+        val translationMode = prefs.translationMode
         // 单个英文单词且离线词典已收录时，词典卡片已经给了中文释义，不再重复翻译
         val dictionaryCoversWord = offlineLookup?.primary != null &&
             !trimmed.contains(' ') &&
             !Translator.containsChinese(trimmed)
-        // 欧路模式：把查询交给本机的欧路词典（浮窗取词），Spotlight 留在后面
-        val eudicMode = prefs.translationEnabled &&
-            translationMode == com.spotlight.app.core.TranslationMode.EUDIC &&
-            translationEligible(trimmed)
         val lookupOnlineTranslation = prefs.translationEnabled &&
             !dictionaryCoversWord &&
             translationMode != com.spotlight.app.core.TranslationMode.OFFLINE_ONLY &&
-            translationMode != com.spotlight.app.core.TranslationMode.EUDIC &&
             translationEligible(trimmed)
         // 离线优先：先用内置词典给出「即时译文」，网络结果回来后再替换
         val localPreview = if (
             prefs.translationEnabled &&
             !dictionaryCoversWord &&
-            translationMode != com.spotlight.app.core.TranslationMode.ONLINE_FIRST &&
-            translationMode != com.spotlight.app.core.TranslationMode.EUDIC
+            translationMode != com.spotlight.app.core.TranslationMode.ONLINE_FIRST
         ) {
             localTranslationPreview(trimmed)
         } else {
@@ -140,7 +125,6 @@ class SpotlightViewModel(application: Application) : AndroidViewModel(applicatio
                     translation = localPreview,
                     dictionaryLoading = dictionaryLoading,
                     translationLoading = lookupOnlineTranslation,
-                    eudicQuery = if (eudicMode) trimmed else null,
                 ),
             )
         }
@@ -159,15 +143,6 @@ class SpotlightViewModel(application: Application) : AndroidViewModel(applicatio
                         ),
                     )
                 }
-            }
-        }
-
-        if (eudicMode) {
-            eudicJob = viewModelScope.launch {
-                // 等用户停下来再弹，避免每敲一个字母就查一次
-                delay(600)
-                if (_state.value.query.trim() != trimmed) return@launch
-                Eudic.peek(context, trimmed)
             }
         }
 
@@ -231,7 +206,6 @@ class SpotlightViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun refreshDynamic() {
-        eudicInstalled = Eudic.isInstalled(context)
         _state.update { it.copy(recentApps = recentEntries(), suggestions = suggestions()) }
     }
 
@@ -247,10 +221,50 @@ class SpotlightViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun wordCount(): Int = dictionaryRepository.wordCount()
 
-    fun eudicAvailable(): Boolean = eudicInstalled
+    /**
+     * 「词语解释」：在应用内把这个词的意思摊开，不跳转到别的词典。
+     * 先同步给出内置词典的解释，再在后台补一份更完整的在线中文释义。
+     */
+    fun explainWord(raw: String) {
+        val word = raw.trim().trim { it in WORD_TRIM_CHARS }.take(40)
+        if (word.isEmpty()) return
+        explainJob?.cancel()
 
-    /** 把词语交给本机欧路词典解释（浮窗取词）。 */
-    fun explainWithEudic(text: String): Boolean = Eudic.peek(context, text)
+        val local = if (prefs.dictionaryEnabled) dictionaryRepository.explainOffline(word) else null
+        val willQueryOnline = prefs.dictionaryEnabled && dictionaryRepository.shouldQueryOnline(word)
+        _state.update { current ->
+            current.copy(
+                results = current.results.copy(
+                    explanation = local?.copy(loading = willQueryOnline)
+                        ?: WordExplanation(word = word, loading = willQueryOnline),
+                ),
+            )
+        }
+        if (!willQueryOnline) return
+
+        explainJob = viewModelScope.launch {
+            delay(160)
+            if (_state.value.results.explanation?.word != word) return@launch
+            val online = dictionaryRepository.onlineLookup(word)
+            _state.update { current ->
+                val existing = current.results.explanation
+                if (existing == null || existing.word != word) current
+                else current.copy(
+                    results = current.results.copy(
+                        explanation = mergeExplanation(existing, online),
+                    ),
+                )
+            }
+        }
+    }
+
+    /** 收起「词语解释」卡片。 */
+    fun dismissExplanation() {
+        explainJob?.cancel()
+        _state.update { current ->
+            current.copy(results = current.results.copy(explanation = null))
+        }
+    }
 
     private fun recentEntries(): List<AppEntry> {
         if (!prefs.showRecents) return emptyList()
@@ -271,5 +285,11 @@ class SpotlightViewModel(application: Application) : AndroidViewModel(applicatio
     companion object {
         /** 离线词典即时译文的来源标记，界面据此显示「离线词典」徽章。 */
         const val OFFLINE_PROVIDER = "离线词典"
+
+        /** 点译文里的单词时，把首尾的标点剥掉再查。 */
+        private val WORD_TRIM_CHARS = charArrayOf(
+            ' ', '\t', '\n', '"', '\'', '“', '”', '‘', '’', '(', ')', '（', '）',
+            ',', '.', '，', '。', '!', '?', '！', '？', ';', ':', '；', '：', '-', '—',
+        )
     }
 }

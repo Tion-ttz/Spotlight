@@ -12,13 +12,31 @@ data class SpotlightResults(
     val calculation: String? = null,
     val dictionaryLoading: Boolean = false,
     val translationLoading: Boolean = false,
-    /** 当前搜索结果交给欧路词典查过词（翻译来源选「欧路词典」时）。 */
-    val eudicQuery: String? = null,
+    /** 用户点了「解释」或点了译文里的单词之后，卡片里要摊开的中文释义。 */
+    val explanation: WordExplanation? = null,
 ) {
     val hasAnything: Boolean
         get() = apps.isNotEmpty() || dictionary?.isEmpty == false ||
-            translation != null || calculation != null || eudicQuery != null
+            translation != null || calculation != null || explanation?.isEmpty == false
 }
+
+/**
+ * 「词语解释」：把一个词的意思在应用内完整摊开。
+ * 先给离线释义保证即时可见，在线释义回来后再替换成更完整的一份。
+ */
+data class WordExplanation(
+    val word: String,
+    val phonetic: String? = null,
+    /** 释义来源，界面用徽章显示，例如「离线词典」「有道词典」。 */
+    val provider: String = "",
+    val senses: List<OnlineSense> = emptyList(),
+    val example: String? = null,
+    /** 在线释义还在路上，界面显示「正在补全释义…」。 */
+    val loading: Boolean = false,
+) {
+    val isEmpty: Boolean get() = senses.isEmpty()
+}
+
 
 /** 应用模糊搜索（纯内存，可在主线程完成）。 */
 object AppSearch {

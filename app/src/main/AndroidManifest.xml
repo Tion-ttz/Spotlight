@@ -12,12 +12,8 @@
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
 
-    <!-- 欧路词典（本机取词）：显式声明，方便 Android 11+ 直接解析它的取词浮窗 -->
+    <!-- 预留：后续读取本机欧路词库需要访问外部存储 -->
     <queries>
-        <package android:name="com.eusoft.eudic" />
-        <intent>
-            <action android:name="colordict.intent.action.SEARCH" />
-        </intent>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT" />
             <data android:mimeType="text/plain" />

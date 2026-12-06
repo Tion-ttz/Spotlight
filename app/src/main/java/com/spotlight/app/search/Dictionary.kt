@@ -253,6 +253,12 @@ class DictionaryRepository(context: Context, private val prefs: com.spotlight.ap
         )
     }
 
+    /** 「词语解释」的本地部分：立即返回，不等网络。 */
+    fun explainOffline(query: String): WordExplanation? {
+        val hit = offline.exact(query) ?: offline.lookup(query, limit = 1).firstOrNull() ?: return null
+        return hit.toExplanation()
+    }
+
     /** 只查在线（有道优先，失败回退 dictionaryapi.dev）。 */
     suspend fun onlineLookup(query: String): OnlineWord? {
         val trimmed = query.trim()
@@ -273,6 +279,51 @@ class DictionaryRepository(context: Context, private val prefs: com.spotlight.ap
 
     fun wordCount(): Int = offline.size()
 }
+
+/** 把离线词条转成「词语解释」：中文多义按「；」拆开，读起来更像完整解释。 */
+internal fun OfflineWord.toExplanation(): WordExplanation {
+    val parts = meaning
+        .split('；', ';')
+        .map { it.trim().trimEnd('。', '.') }
+        .filter { it.isNotEmpty() }
+    val definitions = parts.map { OnlineDefinition(it, null) }
+    return WordExplanation(
+        word = word,
+        phonetic = phonetic.takeIf { it.isNotBlank() },
+        provider = "离线词典",
+        senses = if (definitions.isEmpty()) {
+            emptyList()
+        } else {
+            listOf(OnlineSense(partOfSpeech, definitions))
+        },
+        example = example.takeIf { it.isNotBlank() },
+    )
+}
+
+/** 把在线词条转成「词语解释」。 */
+internal fun OnlineWord.toExplanation(fallbackWord: String): WordExplanation = WordExplanation(
+    word = word.ifBlank { fallbackWord },
+    phonetic = phonetic,
+    provider = provider,
+    senses = senses,
+)
+
+/**
+ * 在线释义回来后替换本地那份；在线没结果就保留本地内容，只把 loading 关掉。
+ */
+internal fun mergeExplanation(
+    local: WordExplanation,
+    online: OnlineWord?,
+): WordExplanation {
+    if (online == null || online.senses.isEmpty()) return local.copy(loading = false)
+    val remote = online.toExplanation(local.word)
+    return remote.copy(
+        // 在线没给音标时沿用本地的
+        phonetic = remote.phonetic ?: local.phonetic,
+        loading = false,
+    )
+}
+
 
 data class DictionaryLookup(
     val query: String,

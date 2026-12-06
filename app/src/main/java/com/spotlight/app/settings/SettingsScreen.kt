@@ -227,7 +227,7 @@ fun SettingsScreen(onBack: () -> Unit, onThemeChange: (ThemeMode) -> Unit = {}) 
             Group {
                 Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                     Text(
-                        text = "词典与翻译各自独立选择来源，多种模式互斥；选「仅离线」时完全不联网，选「欧路词典」则把查询交给本机的欧路词典。",
+                        text = "词典与翻译各自独立选择来源，多种模式互斥；选「仅离线」时完全不联网。查询结果都直接显示在应用内的卡片里，不会跳到别的词典应用。",
                         color = palette.textTertiary,
                         fontSize = 12.sp,
                     )

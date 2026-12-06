@@ -12,12 +12,11 @@ enum class DictionaryMode(val label: String, val description: String) {
     ONLINE_FIRST("在线优先", "直接请求在线中文释义，拿到后再补离线词条"),
 }
 
-/** 翻译数据来源，四选一，互斥。 */
+/** 翻译数据来源，三选一，互斥。 */
 enum class TranslationMode(val label: String, val description: String) {
     OFFLINE_ONLY("仅离线", "只用内置词典的单词释义，不请求在线翻译"),
     OFFLINE_FIRST("离线优先", "先显示离线即时译文，再替换成在线翻译结果（推荐）"),
     ONLINE_FIRST("在线优先", "直接请求在线翻译，不显示离线预览"),
-    EUDIC("欧路词典", "调用本机的欧路词典查词/翻译，需要已安装欧路词典"),
 }
 
 enum class SearchEngine(val label: String, val queryUrl: String) {
@@ -82,7 +81,7 @@ class Prefs(context: Context) {
             .getOrDefault(DictionaryMode.OFFLINE_FIRST)
         set(value) = sp.edit().putString(KEY_DICT_MODE, value.name).apply()
 
-    /** 翻译来源模式（仅离线 / 离线优先 / 在线优先），三种模式互斥。 */
+    /** 翻译来源模式（仅离线 / 离线优先 / 在线优先），三种模式互斥。已移除的旧值（含 EUDIC）会回落到离线优先。 */
     var translationMode: TranslationMode
         get() = runCatching { TranslationMode.valueOf(sp.getString(KEY_TRANSLATE_MODE, null) ?: "") }
             .getOrDefault(TranslationMode.OFFLINE_FIRST)
