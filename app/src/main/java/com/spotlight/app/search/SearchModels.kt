@@ -12,10 +12,12 @@ data class SpotlightResults(
     val calculation: String? = null,
     val dictionaryLoading: Boolean = false,
     val translationLoading: Boolean = false,
+    /** 当前搜索结果交给欧路词典查过词（翻译来源选「欧路词典」时）。 */
+    val eudicQuery: String? = null,
 ) {
     val hasAnything: Boolean
         get() = apps.isNotEmpty() || dictionary?.isEmpty == false ||
-            translation != null || calculation != null
+            translation != null || calculation != null || eudicQuery != null
 }
 
 /** 应用模糊搜索（纯内存，可在主线程完成）。 */

@@ -49,11 +49,17 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.spotlight.app.R
@@ -94,6 +100,8 @@ fun SpotlightScreen(
 
     val engine = viewModel.prefs.searchEngine
     val showWebSearch = viewModel.prefs.webSearchEnabled
+    // 本机有没有装欧路词典：装了才显示「欧路」解释入口
+    val eudicReady = remember { viewModel.eudicAvailable() }
 
     Box(
         modifier = Modifier
@@ -207,6 +215,7 @@ fun SpotlightScreen(
                             DictionaryCard(
                                 lookup = dictionary,
                                 onWordClick = viewModel::onQueryChanged,
+                                onExplain = if (eudicReady) ({ word: String -> viewModel.explainWithEudic(word) }) else null,
                             )
                             Spacer(Modifier.height(Dimen.SectionSpacing))
                         }
@@ -227,7 +236,30 @@ fun SpotlightScreen(
                             TranslationCard(
                                 translation = translation,
                                 onCopy = { copyToClipboard(context, translation.text) },
+                                onWordClick = if (eudicReady) ({ word: String -> viewModel.explainWithEudic(word) }) else null,
                             )
+                            Spacer(Modifier.height(Dimen.SectionSpacing))
+                        }
+                    }
+
+                    val eudicQuery = results.eudicQuery
+                    if (eudicQuery != null) {
+                        item {
+                            SectionHeader(stringResource(R.string.section_explain))
+                            SpotlightCard {
+                                SpotlightRow(onClick = { viewModel.explainWithEudic(eudicQuery) }) {
+                                    Text(
+                                        text = stringResource(R.string.eudic_peek_hint, eudicQuery),
+                                        color = palette.textPrimary,
+                                        fontSize = 15.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Badge("欧路词典")
+                                }
+                            }
                             Spacer(Modifier.height(Dimen.SectionSpacing))
                         }
                     }
@@ -432,7 +464,11 @@ private fun CalculationCard(expression: String, result: String, onCopy: () -> Un
 }
 
 @Composable
-private fun DictionaryCard(lookup: DictionaryLookup, onWordClick: (String) -> Unit) {
+private fun DictionaryCard(
+    lookup: DictionaryLookup,
+    onWordClick: (String) -> Unit,
+    onExplain: ((String) -> Unit)? = null,
+) {
     val palette = LocalSpotlightPalette.current
     val primary = lookup.primary
     val context = LocalContext.current
@@ -449,6 +485,10 @@ private fun DictionaryCard(lookup: DictionaryLookup, onWordClick: (String) -> Un
                     )
                     TextAction(stringResource(R.string.copy)) {
                         copyToClipboard(context, dictionaryCopyText(lookup))
+                    }
+                    if (onExplain != null) {
+                        Spacer(Modifier.width(2.dp))
+                        TextAction(stringResource(R.string.explain_eudic)) { onExplain(primary.word) }
                     }
                     Spacer(Modifier.width(6.dp))
                     Badge(stringResource(R.string.dictionary_source_offline))
@@ -504,6 +544,10 @@ private fun DictionaryCard(lookup: DictionaryLookup, onWordClick: (String) -> Un
                     )
                     TextAction(stringResource(R.string.copy)) {
                         copyToClipboard(context, dictionaryCopyText(lookup))
+                    }
+                    if (onExplain != null) {
+                        Spacer(Modifier.width(2.dp))
+                        TextAction(stringResource(R.string.explain_eudic)) { onExplain(online.word) }
                     }
                     Spacer(Modifier.width(6.dp))
                     Badge(online.provider)
@@ -575,7 +619,11 @@ private fun DictionaryCard(lookup: DictionaryLookup, onWordClick: (String) -> Un
 }
 
 @Composable
-private fun TranslationCard(translation: Translation, onCopy: () -> Unit) {
+private fun TranslationCard(
+    translation: Translation,
+    onCopy: () -> Unit,
+    onWordClick: ((String) -> Unit)? = null,
+) {
     val palette = LocalSpotlightPalette.current
     SpotlightCard {
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -597,11 +645,20 @@ private fun TranslationCard(translation: Translation, onCopy: () -> Unit) {
                 )
             }
             Spacer(Modifier.height(8.dp))
-            Text(
-                text = translation.text,
-                color = palette.textPrimary,
-                fontSize = 17.sp,
-            )
+            if (onWordClick == null) {
+                Text(
+                    text = translation.text,
+                    color = palette.textPrimary,
+                    fontSize = 17.sp,
+                )
+            } else {
+                // 英文译文里的每个单词都可以点一下，交给欧路词典解释
+                Text(
+                    text = linkWords(translation.text, palette.accent, onWordClick),
+                    color = palette.textPrimary,
+                    fontSize = 17.sp,
+                )
+            }
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -614,6 +671,33 @@ private fun TranslationCard(translation: Translation, onCopy: () -> Unit) {
             }
         }
     }
+}
+
+/** 把英文文本里的单词做成可点击的链接，点一下调用 [onWordClick]。 */
+private fun linkWords(
+    text: String,
+    color: androidx.compose.ui.graphics.Color,
+    onWordClick: (String) -> Unit,
+) = buildAnnotatedString {
+    val word = Regex("[A-Za-z][A-Za-z'’-]*")
+    var cursor = 0
+    for (match in word.findAll(text)) {
+        append(text.substring(cursor, match.range.first))
+        val token = match.value
+        withLink(
+            LinkAnnotation.Clickable(
+                tag = token,
+                styles = TextLinkStyles(
+                    style = SpanStyle(color = color, textDecoration = TextDecoration.Underline),
+                ),
+                linkInteractionListener = { onWordClick(token) },
+            ),
+        ) {
+            append(token)
+        }
+        cursor = match.range.last + 1
+    }
+    if (cursor < text.length) append(text.substring(cursor))
 }
 
 @Composable

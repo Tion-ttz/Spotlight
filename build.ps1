@@ -62,7 +62,10 @@ $apk = Join-Path $root 'app\build\outputs\apk\debug\app-debug.apk'
 if (-not (Test-Path $apk)) { throw "未找到产物：$apk" }
 
 $outDir = Split-Path $root -Parent
-$out = Join-Path $outDir 'Spotlight-1.0.1-debug.apk'
+# 版本号直接读 build.gradle.kts，避免每次发版都要改脚本
+$gradleFile = Get-Content (Join-Path $root 'app\build.gradle.kts') -Raw
+$versionName = if ($gradleFile -match 'versionName\s*=\s*"([^"]+)"') { $Matches[1] } else { 'dev' }
+$out = Join-Path $outDir "Spotlight-$versionName-debug.apk"
 Copy-Item $apk $out -Force
 $size = [math]::Round((Get-Item $out).Length / 1MB, 2)
 Write-Host "==> 产物：$out ($size MB)" -ForegroundColor Green

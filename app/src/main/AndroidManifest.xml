@@ -12,6 +12,18 @@
         android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
 
+    <!-- 欧路词典（本机取词）：显式声明，方便 Android 11+ 直接解析它的取词浮窗 -->
+    <queries>
+        <package android:name="com.eusoft.eudic" />
+        <intent>
+            <action android:name="colordict.intent.action.SEARCH" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.PROCESS_TEXT" />
+            <data android:mimeType="text/plain" />
+        </intent>
+    </queries>
+
     <application
         android:name=".SpotlightApp"
         android:allowBackup="true"

@@ -180,6 +180,12 @@ internal object SwipeDownHook {
         private var lastStartedBelowTop = false
         private var cachedContext: Context? = null
 
+        /** 手指真正开始移动的时刻（越过 touch slop），用于区分「快速下滑」和「长按后拖动」。 */
+        private var dragStartTime = -1L
+
+        /** 越过多少像素才算开始移动（6dp，在 ensureMetrics 里按密度算）。 */
+        private var slop = 0f
+
         fun onTouch(event: MotionEvent, root: View): Boolean {
             if (cancelling) return false
             when (event.actionMasked) {
@@ -193,6 +199,7 @@ internal object SwipeDownHook {
                     swallowing = false
                     lastDy = 0f
                     lastStartedBelowTop = false
+                    dragStartTime = -1L
                     downX = event.x
                     downY = event.y
                     downTime = event.eventTime
@@ -211,20 +218,38 @@ internal object SwipeDownHook {
                     lastDy = dy
                     lastMoveTime = System.currentTimeMillis()
                     lastStartedBelowTop = startedBelowStatusBar
-                    // 更严格的判定，减少误触：
+
+                    // 记录「开始移动」的时刻。桌面长按图标后拖动时，按下到移动之间通常有
+                    // 400ms 以上的停顿，用这个停顿把长按拖动排除掉，避免拖图标时误触发。
+                    if (dragStartTime < 0 && (kotlin.math.abs(dy) > slop || dx > slop)) {
+                        if (event.eventTime - downTime > GestureRules.LONG_PRESS_MS) {
+                            armed = false
+                            return false
+                        }
+                        dragStartTime = event.eventTime
+                    }
+                    val movingFor = if (dragStartTime > 0) event.eventTime - dragStartTime else 0L
+
+                    // 严格的判定，减少误触：
                     // 1) 必须明显是竖直方向（横向分量很小）；
-                    // 2) 滑动距离和速度都要够；
+                    // 2) 滑动距离、速度都要够；
                     // 3) 起点不能贴左右边缘/底部（避开返回手势和上滑手势）。
-                    val mostlyVertical = dy > dx * 2.2f
-                    val farEnough = dy > threshold
-                    val quickEnough = event.eventTime - downTime < 900
-                    if (startedBelowStatusBar && mostlyVertical && farEnough && quickEnough) {
+                    if (GestureRules.shouldTrigger(
+                            dy = dy,
+                            dx = dx,
+                            threshold = threshold,
+                            startedBelowTop = startedBelowStatusBar,
+                            elapsed = event.eventTime - downTime,
+                            movingFor = movingFor,
+                        )
+                    ) {
+                        val speed = if (movingFor > 0) dy / movingFor else 0f
                         fired = true
                         swallowing = true
                         cancelOngoingGesture(root, event)
-                        diagnose(root.context, "trigger", "from=$tag dy=$dy dx=$dx")
+                        diagnose(root.context, "trigger", "from=$tag dy=$dy dx=$dx speed=$speed")
                         launchWith(root.context)
-                        XposedBridge.log("Spotlight: [$tag] 触发下滑 dy=$dy dx=$dx")
+                        XposedBridge.log("Spotlight: [$tag] 触发下滑 dy=$dy dx=$dx speed=$speed")
                         return true
                     }
                     return false
@@ -236,14 +261,25 @@ internal object SwipeDownHook {
                     if (event.actionMasked == MotionEvent.ACTION_UP && armed && !fired) {
                         val dyUp = event.y - downY
                         val dxUp = kotlin.math.abs(event.x - downX)
-                        val quick = event.eventTime - downTime < 900
-                        if (lastStartedBelowTop && quick && dyUp > threshold && dyUp > dxUp * 2.2f) {
+                        // 长按后拖动时 dragStartTime 要么为 -1（一直没动），要么晚于长按阈值
+                        val startedQuickly = GestureRules.startsInTime(dragStartTime, downTime)
+                        val movingFor = if (dragStartTime > 0) event.eventTime - dragStartTime else 0L
+                        val speedUp = if (movingFor > 0) dyUp / movingFor else 0f
+                        if (startedQuickly && GestureRules.shouldTrigger(
+                                dy = dyUp,
+                                dx = dxUp,
+                                threshold = threshold,
+                                startedBelowTop = lastStartedBelowTop,
+                                elapsed = event.eventTime - downTime,
+                                movingFor = movingFor,
+                            )
+                        ) {
                             fired = true
                             swallowing = true
                             lastDy = dyUp
-                            diagnose(root.context, "trigger", "up from=$tag dy=$dyUp dx=$dxUp")
+                            diagnose(root.context, "trigger", "up from=$tag dy=$dyUp dx=$dxUp speed=$speedUp")
                             launchWith(cachedContext ?: root.context)
-                            XposedBridge.log("Spotlight: [$tag] 抬起时触发 dy=$dyUp")
+                            XposedBridge.log("Spotlight: [$tag] 抬起时触发 dy=$dyUp speed=$speedUp")
                             return true
                         }
                     }
@@ -367,6 +403,7 @@ internal object SwipeDownHook {
             val id = resources.getIdentifier("status_bar_height", "dimen", "android")
             statusBarHeight = if (id > 0) resources.getDimensionPixelSize(id) else (24 * density).toInt()
             threshold = 40 * density
+        slop = 6 * density
             edgeMargin = 6 * density
             edgeGuard = 28 * density
             bottomGuard = 56 * density
