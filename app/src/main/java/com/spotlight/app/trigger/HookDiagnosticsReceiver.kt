@@ -38,6 +38,7 @@ object HookDiagnostics {
     private const val KEY_LAUNCHER = "launcher"
     private const val KEY_TRIGGER = "trigger"
     private const val KEY_IGNORED = "ignored"
+    private const val KEY_LONG_PRESS = "longpress"
 
     data class Event(val time: Long, val detail: String)
 
@@ -46,6 +47,8 @@ object HookDiagnostics {
         val launcher: Event?,
         val lastTrigger: Event?,
         val lastIgnored: Event?,
+        /** 最近一次被「长按保护」拦下的手势（手指中途停住过）。 */
+        val lastLongPress: Event? = null,
     ) {
         val moduleLooksActive: Boolean get() = systemUi != null || launcher != null
     }
@@ -59,6 +62,7 @@ object HookDiagnostics {
             "launcher" -> KEY_LAUNCHER
             "trigger" -> KEY_TRIGGER
             "ignored" -> KEY_IGNORED
+            "longpress" -> KEY_LONG_PRESS
             else -> return
         }
         prefs(context).edit().putString(key, "$time;;$detail").apply()
@@ -71,6 +75,7 @@ object HookDiagnostics {
             launcher = parse(p.getString(KEY_LAUNCHER, null)),
             lastTrigger = parse(p.getString(KEY_TRIGGER, null)),
             lastIgnored = parse(p.getString(KEY_IGNORED, null)),
+            lastLongPress = parse(p.getString(KEY_LONG_PRESS, null)),
         )
     }
 

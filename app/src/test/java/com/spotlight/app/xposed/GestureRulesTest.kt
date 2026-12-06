@@ -1,5 +1,6 @@
 package com.spotlight.app.xposed
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -117,5 +118,59 @@ class GestureRulesTest {
                 movingFor = 0L,
             ),
         )
+    }
+
+    @Test
+    fun holdBecomesLongPressRightAtThreshold() {
+        // 400ms 以内还算正常滑动
+        assertFalse(GestureRules.becameLongPress(0L))
+        assertFalse(GestureRules.becameLongPress(200L))
+        assertFalse(GestureRules.becameLongPress(GestureRules.HOLD_TOLERANCE_MS))
+        // 一旦停住超过阈值，立刻按长按处理
+        assertTrue(GestureRules.becameLongPress(GestureRules.HOLD_TOLERANCE_MS + 1))
+        assertTrue(GestureRules.becameLongPress(500L))
+    }
+
+    @Test
+    fun holdToleranceMatchesLongPressTimeout() {
+        // 两个阈值必须一致，否则「停住」的判定会晚于系统长按
+        assertEquals(GestureRules.LONG_PRESS_MS, GestureRules.HOLD_TOLERANCE_MS)
+    }
+
+    /**
+     * 复现用户遇到的误触：手指先轻微漂移（越过 slop，于是旧逻辑认为「已经开始滑动」），
+     * 然后按住等长按菜单出现，最后再快速拖动。旧逻辑只看「按下到首次移动」的间隔，
+     * 所以会漏判；新逻辑看「距上次有进展」的间隔，能拦住。
+     */
+    @Test
+    fun driftThenHoldThenDragIsRejected() {
+        val downTime = 0L
+        val drift = 80L // 早期轻微漂移，旧逻辑会在这里记下 dragStartTime
+        val holdEnd = drift + 500L // 按住 500ms 等长按菜单
+        assertTrue(GestureRules.startsInTime(drift, downTime)) // 旧逻辑认为起步很快
+        assertTrue(GestureRules.becameLongPress(holdEnd - drift)) // 新逻辑发现停住了
+    }
+
+    /** 连续滑动（每帧都有进展）不应该被判成长按。 */
+    @Test
+    fun continuousSwipeNeverLooksLikeLongPress() {
+        var lastProgress = 0L
+        for (t in longArrayOf(16, 32, 48, 64, 80, 200, 400, 600, 800)) {
+            assertFalse("t=$t", GestureRules.becameLongPress(t - lastProgress))
+            lastProgress = t
+        }
+    }
+
+    @Test
+    fun absoluteHoldWindowIsBounded() {
+        // 600ms 内触发都还算下滑；再晚就放弃（兜底，防止抖动重置停顿计时）
+        assertFalse(GestureRules.tooLateToStart(0L))
+        assertFalse(GestureRules.tooLateToStart(400L))
+        assertFalse(GestureRules.tooLateToStart(GestureRules.MAX_HOLD_MS))
+        assertTrue(GestureRules.tooLateToStart(GestureRules.MAX_HOLD_MS + 1))
+        // 兜底窗口必须比「停顿判定」宽，否则正常滑动会被提前掐掉
+        assertTrue(GestureRules.MAX_HOLD_MS > GestureRules.HOLD_TOLERANCE_MS)
+        // 也要比最低速度走完阈值所需的时间宽：40dp≈110px / 0.35px/ms ≈ 314ms
+        assertTrue(GestureRules.MAX_HOLD_MS > 400L)
     }
 }

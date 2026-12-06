@@ -401,6 +401,13 @@ fun SettingsScreen(onBack: () -> Unit, onThemeChange: (ThemeMode) -> Unit = {}) 
                 )
                 Divider()
                 DiagRow(
+                    title = "长按保护",
+                    value = diag.lastLongPress?.let { formatTime(it.time) } ?: "未触发",
+                    detail = diag.lastLongPress?.detail
+                        ?: "手指停住超过 400ms 就判为长按，本次下滑作废（拖图标不会误触）",
+                )
+                Divider()
+                DiagRow(
                     title = "被过滤的窗口",
                     value = diag.lastIgnored?.let { formatTime(it.time) } ?: "无",
                     detail = diag.lastIgnored?.detail.orEmpty(),

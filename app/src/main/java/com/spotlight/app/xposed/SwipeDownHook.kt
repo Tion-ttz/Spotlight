@@ -183,6 +183,13 @@ internal object SwipeDownHook {
         /** 手指真正开始移动的时刻（越过 touch slop），用于区分「快速下滑」和「长按后拖动」。 */
         private var dragStartTime = -1L
 
+        /** 最后一次「有实质下滑进展」的时刻与位置，用来发现手指中途停住了。 */
+        private var lastProgressTime = 0L
+        private var progressY = 0f
+
+        /** 这次手势已经因为「停住 = 长按」作废，后面滑多快都不再接管。 */
+        private var longPress = false
+
         /** 越过多少像素才算开始移动（6dp，在 ensureMetrics 里按密度算）。 */
         private var slop = 0f
 
@@ -200,6 +207,9 @@ internal object SwipeDownHook {
                     lastDy = 0f
                     lastStartedBelowTop = false
                     dragStartTime = -1L
+                    lastProgressTime = event.eventTime
+                    progressY = 0f
+                    longPress = false
                     downX = event.x
                     downY = event.y
                     downTime = event.eventTime
@@ -219,14 +229,38 @@ internal object SwipeDownHook {
                     lastMoveTime = System.currentTimeMillis()
                     lastStartedBelowTop = startedBelowStatusBar
 
-                    // 记录「开始移动」的时刻。桌面长按图标后拖动时，按下到移动之间通常有
-                    // 400ms 以上的停顿，用这个停顿把长按拖动排除掉，避免拖图标时误触发。
-                    if (dragStartTime < 0 && (kotlin.math.abs(dy) > slop || dx > slop)) {
-                        if (event.eventTime - downTime > GestureRules.LONG_PRESS_MS) {
-                            armed = false
-                            return false
-                        }
-                        dragStartTime = event.eventTime
+                    // 兜底：按下太久还没触发，就当成慢拖/长按，整次作废
+                    val elapsed = event.eventTime - downTime
+                    if (GestureRules.tooLateToStart(elapsed)) {
+                        armed = false
+                        longPress = true
+                        diagnose(root.context, "longpress", "elapsed=${elapsed}ms dy=$dy from=$tag")
+                        XposedBridge.log("Spotlight: [$tag] 长按兜底放弃，已按 ${elapsed}ms dy=$dy")
+                        return false
+                    }
+
+                    // 长按保护：手指停住超过阈值就整次作废。
+                    // 必须放在「记录进展」之前判断——长按之后的快速拖动，它第一帧的
+                    // 停顿间隔就已经超标了，这样才不会把拖图标当成快速下滑。
+                    //
+                    // 只在「还没真正滑起来」（位移不到阈值一半）时用这条：有些 ROM 把触摸事件
+                    // 合并得很稀疏，正常快速滑动也可能隔 300ms 才来一帧，不能因此误杀。
+                    // 已经滑出半程之后还停住的情况，交给下面的 600ms 绝对兜底。
+                    val hold = event.eventTime - lastProgressTime
+                    val committed = dy > threshold * 0.5f
+                    if (armed && !committed && GestureRules.becameLongPress(hold)) {
+                        armed = false
+                        longPress = true
+                        diagnose(root.context, "longpress", "hold=${hold}ms dy=$dy from=$tag")
+                        XposedBridge.log("Spotlight: [$tag] 长按保护放弃，停住 ${hold}ms dy=$dy")
+                        return false
+                    }
+
+                    // 只有真正往下/往上推进了超过 slop 才算「有进展」，手指轻微抖动不算
+                    if (kotlin.math.abs(dy - progressY) > slop || dx > slop) {
+                        progressY = dy
+                        lastProgressTime = event.eventTime
+                        if (dragStartTime < 0) dragStartTime = event.eventTime
                     }
                     val movingFor = if (dragStartTime > 0) event.eventTime - dragStartTime else 0L
 
@@ -265,7 +299,7 @@ internal object SwipeDownHook {
                         val startedQuickly = GestureRules.startsInTime(dragStartTime, downTime)
                         val movingFor = if (dragStartTime > 0) event.eventTime - dragStartTime else 0L
                         val speedUp = if (movingFor > 0) dyUp / movingFor else 0f
-                        if (startedQuickly && GestureRules.shouldTrigger(
+                        if (startedQuickly && !GestureRules.tooLateToStart(event.eventTime - downTime) && GestureRules.shouldTrigger(
                                 dy = dyUp,
                                 dx = dxUp,
                                 threshold = threshold,
@@ -308,7 +342,9 @@ internal object SwipeDownHook {
 
         /** 桌面请求展开通知栏/控制中心时调用（只在桌面主屏幕上的下拉才接管）。 */
         fun onShadeExpansionRequested(): Boolean {
-            if (!armed) return false
+            if (!armed || longPress) return false
+            // 必须先是一次「快速起步」的滑动，长按后拖动不算
+            if (!GestureRules.startsInTime(dragStartTime, downTime)) return false
             val context = cachedContext ?: return false
             val recent = System.currentTimeMillis() - lastMoveTime < 1500L
             if (!lastStartedBelowTop || !recent || lastDy < threshold * 0.5f) return false
