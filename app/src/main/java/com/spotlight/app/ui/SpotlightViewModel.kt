@@ -231,7 +231,8 @@ class SpotlightViewModel(application: Application) : AndroidViewModel(applicatio
         explainJob?.cancel()
 
         val local = if (prefs.dictionaryEnabled) dictionaryRepository.explainOffline(word) else null
-        val willQueryOnline = prefs.dictionaryEnabled && dictionaryRepository.shouldQueryOnline(word)
+        // 点词解释是用户的显式动作，即使关掉「词典」分组也允许补在线释义
+        val willQueryOnline = dictionaryRepository.shouldQueryOnline(word)
         _state.update { current ->
             current.copy(
                 results = current.results.copy(
