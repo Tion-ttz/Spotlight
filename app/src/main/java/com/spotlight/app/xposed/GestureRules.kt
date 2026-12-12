@@ -41,7 +41,7 @@ object GestureRules {
 
     /** 手指开始移动的时刻是否在长按阈值之内。dragStart < 0 表示一直没动过。 */
     fun startsInTime(dragStartTime: Long, downTime: Long): Boolean =
-        dragStartTime > 0 && dragStartTime - downTime <= LONG_PRESS_MS
+        dragStartTime > 0 && dragStartTime - downTime in 0..LONG_PRESS_MS
 
     /**
      * 距离上次「有实质下滑进展」已经过去 [gapMs]，是不是久到该按长按处理了。
@@ -64,7 +64,8 @@ object GestureRules {
         movingFor: Long,
     ): Boolean {
         if (!startedBelowTop) return false
-        if (elapsed >= MAX_DURATION_MS) return false
+        if (elapsed !in 1 until MAX_DURATION_MS || tooLateToStart(elapsed)) return false
+        if (!dy.isFinite() || !dx.isFinite() || threshold <= 0f || !threshold.isFinite()) return false
         if (dy <= threshold) return false
         if (dy <= kotlin.math.abs(dx) * VERTICAL_RATIO) return false
         if (movingFor <= 0L) return false

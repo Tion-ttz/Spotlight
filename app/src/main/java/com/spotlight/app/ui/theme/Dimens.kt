@@ -8,15 +8,15 @@ import androidx.compose.ui.unit.dp
  * 这里集中管理，避免各个 composable 里散落魔法数字。
  */
 object Dimen {
-    val ScreenHorizontalPadding = 20.dp
-    val SearchFieldHeight = 52.dp
-    val SearchFieldCorner = 14.dp
-    val CardCorner = 18.dp
+    val ScreenHorizontalPadding = 16.dp
+    val SearchFieldHeight = 56.dp
+    val SearchFieldCorner = 20.dp
+    val CardCorner = 21.dp
     val RowCorner = 14.dp
-    val AppIcon = 44.dp
+    val AppIcon = 40.dp
     val SectionSpacing = 18.dp
     val ItemSpacing = 2.dp
-    val RowHorizontalPadding = 14.dp
+    val RowHorizontalPadding = 11.dp
     val RowVerticalPadding = 10.dp
 
     val cardShape = RoundedCornerShape(CardCorner)

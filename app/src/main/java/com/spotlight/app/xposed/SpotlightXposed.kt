@@ -25,7 +25,7 @@ class SpotlightXposed : IXposedHookLoadPackage {
 
             isLauncherPackage(pkg) -> {
                 XposedBridge.log("Spotlight: 注入桌面 $pkg")
-                SwipeDownHook.installInProcess(pkg, SwipeDownHook.Scope.LAUNCHER)
+                SwipeDownHook.installInProcess(pkg)
             }
         }
     }

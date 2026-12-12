@@ -20,6 +20,7 @@ import android.view.WindowManager
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import com.spotlight.app.R
+import com.spotlight.app.core.Prefs
 import com.spotlight.app.ui.SpotlightActivity
 
 /**
@@ -28,6 +29,7 @@ import com.spotlight.app.ui.SpotlightActivity
  */
 class FloatingButtonService : Service() {
 
+    private val prefs by lazy { Prefs(this) }
     private lateinit var windowManager: WindowManager
     private var handleView: View? = null
 
@@ -37,14 +39,27 @@ class FloatingButtonService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startAsForeground()
-        if (!Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "缺少悬浮窗权限，无法显示把手", Toast.LENGTH_LONG).show()
-            stopSelf()
-            return START_NOT_STICKY
+        return try {
+            startAsForeground()
+            if (!prefs.floatingHandleEnabled) {
+                stopSelf()
+                START_NOT_STICKY
+            } else if (!Settings.canDrawOverlays(this)) {
+                stopWithMessage("缺少悬浮窗权限，无法显示把手")
+            } else {
+                showHandle()
+                START_STICKY
+            }
+        } catch (_: RuntimeException) {
+            stopWithMessage("系统未允许显示悬浮把手")
         }
-        showHandle()
-        return START_STICKY
+    }
+
+    private fun stopWithMessage(message: String): Int {
+        prefs.floatingHandleEnabled = false
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        stopSelf()
+        return START_NOT_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -90,7 +105,6 @@ class FloatingButtonService : Service() {
     }
 
     private fun ensureChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = getSystemService(NotificationManager::class.java) ?: return
         if (manager.getNotificationChannel(CHANNEL_ID) != null) return
         val channel = NotificationChannel(
@@ -109,7 +123,7 @@ class FloatingButtonService : Service() {
 
         val density = resources.displayMetrics.density
         val width = (52 * density).toInt()
-        val height = (10 * density).toInt()
+        val height = (12 * density).toInt()
 
         val view = View(this).apply {
             isClickable = true
@@ -119,21 +133,18 @@ class FloatingButtonService : Service() {
                 setColor(0x4DFFFFFF)
                 setStroke((0.8f * density).toInt(), 0x66FFFFFF)
             }
-            setOnTouchListener(HandleTouchListener { openSpotlight() })
+            setOnClickListener {
+                if (prefs.hapticFeedback) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                openSpotlight()
+            }
+            setOnTouchListener(HandleTouchListener())
             contentDescription = "Spotlight"
-        }
-
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        } else {
-            @Suppress("DEPRECATION")
-            WindowManager.LayoutParams.TYPE_PHONE
         }
 
         val params = WindowManager.LayoutParams(
             width,
             height,
-            type,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
@@ -144,55 +155,48 @@ class FloatingButtonService : Service() {
             y = (6 * density).toInt()
         }
 
-        runCatching {
-            windowManager.addView(view, params)
-            handleView = view
-        }.onFailure {
-            Toast.makeText(this, "无法显示悬浮把手: ${it.message}", Toast.LENGTH_LONG).show()
-            stopSelf()
-        }
+        windowManager.addView(view, params)
+        handleView = view
     }
 
     private fun openSpotlight() {
         runCatching {
             startActivity(SpotlightActivity.intent(this))
         }.onFailure {
-            Toast.makeText(this, "无法打开 Spotlight: ${it.message}", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "无法打开 Spotlight", Toast.LENGTH_SHORT).show()
         }
     }
 
-    private class HandleTouchListener(private val onOpen: () -> Unit) : View.OnTouchListener {
+    private class HandleTouchListener : View.OnTouchListener {
         private var downX = 0f
         private var downY = 0f
-        private var consumed = false
+        private var tracking = false
 
         override fun onTouch(view: View, event: MotionEvent): Boolean {
+            val threshold = 10 * view.resources.displayMetrics.density
+            val dy = event.rawY - downY
+            val dx = kotlin.math.abs(event.rawX - downX)
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = event.rawX
                     downY = event.rawY
-                    consumed = false
-                    return true
+                    tracking = true
                 }
+                MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> tracking = false
                 MotionEvent.ACTION_MOVE -> {
-                    val dy = event.rawY - downY
-                    val dx = event.rawX - downX
-                    if (!consumed && dy > 10 * view.resources.displayMetrics.density && dy > kotlin.math.abs(dx)) {
-                        consumed = true
-                        view.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
-                        onOpen()
+                    if (tracking && dy > threshold && dy > dx) {
+                        tracking = false
+                        view.performClick()
+                    } else if (dx > threshold || dy < -threshold) {
+                        tracking = false
                     }
-                    return true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!consumed) {
-                        view.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
-                        onOpen()
-                    }
-                    return true
+                    if (tracking && dx <= threshold && dy >= -threshold) view.performClick()
+                    tracking = false
                 }
             }
-            return false
+            return true
         }
     }
 

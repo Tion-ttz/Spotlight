@@ -15,7 +15,7 @@ object SearchIntegration {
 
     private const val ALIAS = "com.spotlight.app.ui.GlobalSearchAlias"
 
-    fun apply(context: Context, enabled: Boolean) {
+    fun apply(context: Context, enabled: Boolean): Boolean = runCatching {
         val packageManager = context.packageManager
         val component = ComponentName(context.packageName, ALIAS)
         val desired = if (enabled) {
@@ -23,16 +23,11 @@ object SearchIntegration {
         } else {
             PackageManager.COMPONENT_ENABLED_STATE_DISABLED
         }
-        if (packageManager.getComponentEnabledSetting(component) != desired) {
-            runCatching {
-                packageManager.setComponentEnabledSetting(
-                    component,
-                    desired,
-                    PackageManager.DONT_KILL_APP,
-                )
-            }
+        if (isEnabled(context) != enabled) {
+            packageManager.setComponentEnabledSetting(component, desired, PackageManager.DONT_KILL_APP)
         }
-    }
+        isEnabled(context) == enabled
+    }.getOrDefault(false)
 
     fun isEnabled(context: Context): Boolean {
         val component = ComponentName(context.packageName, ALIAS)

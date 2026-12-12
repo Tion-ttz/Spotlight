@@ -7,16 +7,16 @@ enum class ThemeMode { SYSTEM, DARK, LIGHT }
 
 /** 词典数据来源，三选一，互斥。 */
 enum class DictionaryMode(val label: String, val description: String) {
-    OFFLINE_ONLY("仅离线", "只用内置离线词库，完全不联网"),
-    OFFLINE_FIRST("离线优先", "先显示离线词条，再补充在线中文释义（推荐）"),
-    ONLINE_FIRST("在线优先", "直接请求在线中文释义，拿到后再补离线词条"),
+    OFFLINE_ONLY("仅离线", "仅使用当前词库，关闭在线查词与在线解释"),
+    OFFLINE_FIRST("离线优先", "优先显示本地释义，在线结果作为补充"),
+    ONLINE_FIRST("在线优先", "联网查词成功后优先展示在线释义，失败时保留本地词条"),
 }
 
 /** 翻译数据来源，三选一，互斥。 */
 enum class TranslationMode(val label: String, val description: String) {
-    OFFLINE_ONLY("仅离线", "只用内置词典的单词释义，不请求在线翻译"),
-    OFFLINE_FIRST("离线优先", "先显示离线即时译文，再替换成在线翻译结果（推荐）"),
-    ONLINE_FIRST("在线优先", "直接请求在线翻译，不显示离线预览"),
+    OFFLINE_ONLY("仅离线", "仅使用当前词库，不请求在线翻译"),
+    OFFLINE_FIRST("离线优先", "先显示本地译文，联网成功后再更新"),
+    ONLINE_FIRST("在线优先", "联网时等待在线译文，失败后回退到本地结果"),
 }
 
 enum class SearchEngine(val label: String, val queryUrl: String) {
@@ -32,10 +32,7 @@ enum class SearchEngine(val label: String, val queryUrl: String) {
     }
 }
 
-/**
- * 全部用户设置。读写都走 SharedPreferences，界面上直接读写即可，
- * 因为设置页每次进入都会重新组合。
- */
+/** 共享设置。设置页订阅变更，以便同步悬浮把手等服务的实际状态。 */
 class Prefs(context: Context) {
 
     private val sp: SharedPreferences =
@@ -50,9 +47,19 @@ class Prefs(context: Context) {
         get() = SearchEngine.fromIndex(sp.getInt(KEY_ENGINE, 0))
         set(value) = sp.edit().putInt(KEY_ENGINE, value.ordinal).apply()
 
+    /** 需要明确授权才会在输入过程中自动发起联网请求。 */
+    var automaticOnline: Boolean
+        get() = sp.getBoolean(KEY_AUTO_ONLINE, false)
+        set(value) = sp.edit().putBoolean(KEY_AUTO_ONLINE, value).apply()
+
     var searchAppsEnabled: Boolean
         get() = sp.getBoolean(KEY_APPS, true)
         set(value) = sp.edit().putBoolean(KEY_APPS, value).apply()
+
+    /** 关闭后仍然可以从照片、应用内和收藏各自的入口访问。 */
+    var includePersonal: Boolean
+        get() = sp.getBoolean(KEY_PERSONAL, true)
+        set(value) = sp.edit().putBoolean(KEY_PERSONAL, value).apply()
 
     var dictionaryEnabled: Boolean
         get() = sp.getBoolean(KEY_DICT, true)
@@ -101,14 +108,6 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(KEY_FLOATING, false)
         set(value) = sp.edit().putBoolean(KEY_FLOATING, value).apply()
 
-    var edgeSwipeEnabled: Boolean
-        get() = sp.getBoolean(KEY_EDGE_SWIPE, true)
-        set(value) = sp.edit().putBoolean(KEY_EDGE_SWIPE, value).apply()
-
-    var edgeSwipeHeightDp: Int
-        get() = sp.getInt(KEY_EDGE_HEIGHT, 12)
-        set(value) = sp.edit().putInt(KEY_EDGE_HEIGHT, value.coerceIn(6, 40)).apply()
-
     var hapticFeedback: Boolean
         get() = sp.getBoolean(KEY_HAPTIC, true)
         set(value) = sp.edit().putBoolean(KEY_HAPTIC, value).apply()
@@ -116,6 +115,10 @@ class Prefs(context: Context) {
     var showRecents: Boolean
         get() = sp.getBoolean(KEY_RECENTS, true)
         set(value) = sp.edit().putBoolean(KEY_RECENTS, value).apply()
+
+    var pinnedPackages: List<String>
+        get() = sp.getString(KEY_PINNED, null).orEmpty().split('\n').filter(String::isNotBlank).distinct()
+        set(value) = sp.edit().putString(KEY_PINNED, value.distinct().joinToString("\n")).apply()
 
     var recentPackages: List<String>
         get() = (sp.getString(KEY_RECENT_APPS, "") ?: "")
@@ -125,10 +128,19 @@ class Prefs(context: Context) {
 
     /** 记录一次应用启动，用于「最近使用」。 */
     fun recordLaunch(packageName: String) {
+        if (!showRecents || !searchAppsEnabled) return
         val current = recentPackages.toMutableList()
         current.remove(packageName)
         current.add(0, packageName)
         recentPackages = current
+    }
+
+    fun observe(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        sp.registerOnSharedPreferenceChangeListener(listener)
+    }
+
+    fun stopObserving(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        sp.unregisterOnSharedPreferenceChangeListener(listener)
     }
 
     fun reset() {
@@ -140,6 +152,7 @@ class Prefs(context: Context) {
         private const val KEY_THEME = "theme_mode"
         private const val KEY_ENGINE = "search_engine"
         private const val KEY_APPS = "feature_apps"
+        private const val KEY_PERSONAL = "include_personal"
         private const val KEY_DICT = "feature_dictionary"
         private const val KEY_TRANSLATE = "feature_translation"
         private const val KEY_CALC = "feature_calculator"
@@ -150,8 +163,8 @@ class Prefs(context: Context) {
         private const val KEY_SUGGESTIONS = "show_suggestions"
         private const val KEY_SEARCH_ALIAS = "search_alias_enabled"
         private const val KEY_FLOATING = "floating_handle"
-        private const val KEY_EDGE_SWIPE = "edge_swipe"
-        private const val KEY_EDGE_HEIGHT = "edge_swipe_height"
+        private const val KEY_PINNED = "pinned_apps"
+        private const val KEY_AUTO_ONLINE = "automatic_online"
         private const val KEY_HAPTIC = "haptic"
         private const val KEY_RECENTS = "show_recents"
         private const val KEY_RECENT_APPS = "recent_apps"

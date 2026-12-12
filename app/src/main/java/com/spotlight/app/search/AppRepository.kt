@@ -1,54 +1,82 @@
 package com.spotlight.app.search
 
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.nio.charset.Charset
 
-/** 一个可被 Spotlight 搜索到的桌面应用。 */
-data class AppEntry(
-    val packageName: String,
-    val label: String,
-    val pinyin: String = "",
-)
-
-/**
- * 应用索引 + 图标缓存。索引在首次查询时于 IO 线程构建，之后常驻内存；
- * 安装/卸载应用后调用 invalidate() 重建。
- */
+/** 由 Application 持有，多个搜索窗口共享索引。安装、卸载、更新或切换语言时失效。 */
 class AppRepository(private val context: Context) {
-
     private val mutex = Mutex()
-    private val icons = LruCache<String, ImageBitmap>(160)
+    private val icons = LruCache<String, ImageBitmap>(80)
+    private val revision = MutableStateFlow(0)
+    val changes = revision.asStateFlow()
 
-    @Volatile
     private var cached: List<AppEntry>? = null
 
-    suspend fun apps(): List<AppEntry> {
-        cached?.let { return it }
-        return mutex.withLock {
-            cached ?: withContext(Dispatchers.IO) { loadApps() }.also { cached = it }
+    init {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) = invalidate()
         }
+        val packages = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
+            addAction(Intent.ACTION_PACKAGE_CHANGED)
+            addDataScheme("package")
+        }
+        ContextCompat.registerReceiver(context, receiver, packages, ContextCompat.RECEIVER_NOT_EXPORTED)
+        ContextCompat.registerReceiver(
+            context, receiver, IntentFilter(Intent.ACTION_LOCALE_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+    }
+
+    /** 先显示应用名称和包名。较慢的 ICU 拼音初始化不会阻塞首页或中文搜索。 */
+    suspend fun apps(onNamesReady: (List<AppEntry>) -> Unit): List<AppEntry> = mutex.withLock {
+        cached?.let { return it }
+        val version = revision.value
+        val names = withContext(Dispatchers.IO) { loadApps() }
+        onNamesReady(names)
+        val entries = withContext(Dispatchers.Default) {
+            names.map { entry ->
+                ensureActive()
+                val pinyin = Pinyin.of(entry.label)
+                if (pinyin.isEmpty()) entry else entry.copy(pinyin = pinyin)
+            }
+        }
+        if (version == revision.value) cached = entries
+        entries
     }
 
     fun invalidate() {
         cached = null
+        icons.evictAll()
+        revision.update { it + 1 }
     }
 
+    /** 由界面的异步图片加载器在 IO 线程调用。 */
     fun icon(packageName: String): ImageBitmap? {
-        icons.get(packageName)?.let { return it }
+        val key = revision.value.toString() + packageName
+        icons.get(key)?.let { return it }
         return try {
             val drawable = context.packageManager.getApplicationIcon(packageName)
             val bitmap = drawable.toBitmap(width = 144, height = 144).asImageBitmap()
-            icons.put(packageName, bitmap)
+            icons.put(key, bitmap)
             bitmap
         } catch (_: Exception) {
             null
@@ -64,26 +92,22 @@ class AppRepository(private val context: Context) {
             @Suppress("DEPRECATION")
             pm.queryIntentActivities(intent, 0)
         }
-        return resolved
-            .mapNotNull { info ->
-                val activity = info.activityInfo ?: return@mapNotNull null
-                if (activity.packageName == context.packageName) return@mapNotNull null
-                val label = info.loadLabel(pm)?.toString()?.takeIf { it.isNotBlank() }
-                    ?: activity.packageName
-                AppEntry(
-                    packageName = activity.packageName,
-                    label = label,
-                    pinyin = Pinyin.of(label),
-                )
+        return resolved.asSequence()
+            .filter { it.activityInfo?.exported == true && it.activityInfo.packageName != context.packageName }
+            .distinctBy { it.activityInfo.packageName }
+            .map { info ->
+                val packageName = info.activityInfo.packageName
+                val label = runCatching { info.loadLabel(pm)?.toString()?.trim() }.getOrNull()
+                    ?.takeIf(String::isNotBlank)?.take(128) ?: packageName
+                AppEntry(packageName, label)
             }
-            .distinctBy { it.packageName }
-            .sortedBy { it.label.lowercase() }
+            .sortedBy(AppEntry::normalized)
+            .toList()
     }
 
     fun launch(packageName: String): Boolean {
         return try {
-            val intent = context.packageManager.getLaunchIntentForPackage(packageName)
-                ?: return false
+            val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
             context.startActivity(intent)
             true
@@ -93,98 +117,37 @@ class AppRepository(private val context: Context) {
     }
 }
 
-/** 用系统 ICU 把中文应用名转成拼音，让 "wx" 也能搜到「微信」。 */
 object Pinyin {
-
+    private val separator = Regex("[^a-z0-9]+")
     private val transliterator by lazy {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            runCatching { android.icu.text.Transliterator.getInstance("Han-Latin/Names; Latin-ASCII") }
-                .getOrNull()
-        } else {
-            null
-        }
+            runCatching { android.icu.text.Transliterator.getInstance("Han-Latin; Latin-ASCII") }.getOrNull()
+        } else null
     }
 
     fun of(text: String): String {
         if (!text.any { it.code in 0x4E00..0x9FFF }) return ""
-        val t = transliterator ?: return ""
-        return runCatching {
-            t.transliterate(text).lowercase().replace(Regex("[^a-z ]"), " ").replace(Regex("\\s+"), " ").trim()
-        }.getOrDefault("")
-    }
-}
-
-/** 轻量模糊匹配：完全匹配 > 前缀 > 词首 > 包含 > 子序列。 */
-object Fuzzy {
-
-    fun score(query: String, target: String): Int {
-        if (query.isEmpty()) return 0
-        val q = query.lowercase().trim()
-        val t = target.lowercase()
-        if (q.isEmpty() || t.isEmpty()) return 0
-
-        // 多关键词：全部命中才算，取最低分。
-        if (q.contains(' ') && !t.contains(' ')) {
-            val parts = q.split(Regex("\\s+")).filter { it.isNotEmpty() }
-            if (parts.isEmpty()) return 0
-            val scores = parts.map { scoreSingle(it, t) }
-            if (scores.any { it == 0 }) return 0
-            return scores.min()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val converted = runCatching { transliterator?.transliterate(text) }.getOrNull()
+            if (!converted.isNullOrBlank()) return converted.lowercase().replace(separator, " ").trim()
         }
-        return scoreSingle(q, t)
+        return initials(text)
     }
 
-    private fun scoreSingle(q: String, t: String): Int {
-        if (t == q) return 1000
-        if (t.startsWith(q)) return 900 - (t.length - q.length).coerceAtMost(80)
-        val wordStart = t.indexOf(" $q")
-        if (wordStart >= 0) return 860 - wordStart.coerceAtMost(60)
-        val contained = t.indexOf(q)
-        if (contained >= 0) return 780 - contained.coerceAtMost(160)
-        val subsequence = subsequenceScore(q, t)
-        return if (subsequence > 0) subsequence else 0
-    }
+    // Android 8 / 9 没有公开的 Transliterator。GB2312 一级汉字按拼音排序，可得到常用字首字母。
+    private val gb2312 by lazy { Charset.forName("GB2312") }
+    private const val LETTERS = "abcdefghjklmnopqrstwxyz"
+    private val starts = intArrayOf(
+        1601, 1637, 1833, 2078, 2274, 2302, 2433, 2594, 2787, 3106, 3212, 3472,
+        3635, 3722, 3730, 3858, 4027, 4086, 4390, 4558, 4684, 4925, 5249,
+    )
 
-    private fun subsequenceScore(q: String, t: String): Int {
-        if (q.isEmpty()) return 0
-        var qi = 0
-        var gaps = 0
-        var lastIndex = -1
-        for (i in t.indices) {
-            if (qi < q.length && t[i] == q[qi]) {
-                if (lastIndex >= 0 && i - lastIndex > 1) gaps += i - lastIndex - 1
-                lastIndex = i
-                qi++
-                if (qi == q.length) break
-            }
-        }
-        if (qi < q.length) return 0
-        return (640 - gaps * 8 - (t.length - q.length)).coerceAtLeast(120)
-    }
-
-    /** 命中的字符区间，用于在结果里加粗高亮。 */
-    fun highlightRanges(query: String, target: String): List<IntRange> {
-        val q = query.lowercase().trim()
-        val t = target.lowercase()
-        if (q.isEmpty()) return emptyList()
-        val direct = t.indexOf(q)
-        if (direct >= 0) return listOf(direct until direct + q.length)
-        val ranges = mutableListOf<IntRange>()
-        var qi = 0
-        var start = -1
-        for (i in t.indices) {
-            if (qi < q.length && t[i] == q[qi]) {
-                if (start < 0) start = i
-                qi++
-                if (qi == q.length) {
-                    ranges += start..i
-                    break
-                }
-            } else if (start >= 0) {
-                ranges += start..(i - 1)
-                start = -1
-            }
-        }
-        return ranges
-    }
+    internal fun initials(text: String): String = text.mapNotNull { char ->
+        if (char.lowercaseChar() in 'a'..'z' || char.isDigit()) return@mapNotNull char.lowercaseChar()
+        val bytes = char.toString().toByteArray(gb2312)
+        if (bytes.size != 2) return@mapNotNull null
+        val code = (bytes[0].toInt() + 96) * 100 + (bytes[1].toInt() + 96)
+        if (code !in 1601..5589) return@mapNotNull null
+        LETTERS[starts.indexOfLast { it <= code }]
+    }.joinToString(" ")
 }
