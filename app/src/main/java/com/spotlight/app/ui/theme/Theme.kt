@@ -1,5 +1,6 @@
 package com.spotlight.app.ui.theme
 
+import android.app.Activity
 import android.content.Context
 import android.os.Build
 import android.view.WindowManager
@@ -9,6 +10,8 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.core.view.WindowCompat
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -39,47 +42,46 @@ data class SpotlightPalette(
 
 val DarkPalette = SpotlightPalette(
     isDark = true,
-    // 半透明遮罩：桌面/锁屏壁纸会透出来，配合 Android 12+ 的背景模糊形成 iOS 毛玻璃效果
-    scrimTop = Color(0xCC101014),
-    scrimBottom = Color(0xB3101014),
-    fieldBackground = Color(0x38FFFFFF),
-    fieldBorder = Color(0x26FFFFFF),
-    cardBackground = Color(0x24FFFFFF),
-    cardBorder = Color(0x1AFFFFFF),
-    textPrimary = Color(0xFFFFFFFF),
-    textSecondary = Color(0xFFC2C2CC),
-    textTertiary = Color(0xFF9A9AA4),
-    accent = Color(0xFF0A84FF),
-    divider = Color(0x26FFFFFF),
-    pressedOverlay = Color(0x26FFFFFF),
-    badgeBackground = Color(0x2EFFFFFF),
+    scrimTop = Color(0xF211192B),
+    scrimBottom = Color(0xDE0B1020),
+    fieldBackground = Color(0xF229364F),
+    fieldBorder = Color(0x40B3CDFF),
+    cardBackground = Color(0xEE202B40),
+    cardBorder = Color(0x21C8DDFF),
+    textPrimary = Color(0xFFF6F8FF),
+    textSecondary = Color(0xFFD0DBF2),
+    textTertiary = Color(0xFFB2BED7),
+    accent = Color(0xFF99C6FF),
+    divider = Color(0x25C4D4F8),
+    pressedOverlay = Color(0x20C9DBFF),
+    badgeBackground = Color(0xFF304467),
 )
 
 val LightPalette = SpotlightPalette(
     isDark = false,
-    scrimTop = Color(0xCCF2F2F7),
-    scrimBottom = Color(0xB3F2F2F7),
-    fieldBackground = Color(0x80FFFFFF),
-    fieldBorder = Color(0x1F000000),
-    cardBackground = Color(0x9EFFFFFF),
-    cardBorder = Color(0x14000000),
-    textPrimary = Color(0xFF111114),
-    textSecondary = Color(0xFF54545E),
-    textTertiary = Color(0xFF86868F),
-    accent = Color(0xFF007AFF),
-    divider = Color(0x1A000000),
-    pressedOverlay = Color(0x12000000),
-    badgeBackground = Color(0x1F000000),
+    scrimTop = Color(0xF3E7EFFF),
+    scrimBottom = Color(0xE4EEF1FA),
+    fieldBackground = Color(0xFAFFFFFF),
+    fieldBorder = Color(0xCCFFFFFF),
+    cardBackground = Color(0xEDFFFFFF),
+    cardBorder = Color(0xADFFFFFF),
+    textPrimary = Color(0xFF131E34),
+    textSecondary = Color(0xFF3C4960),
+    textTertiary = Color(0xFF54617A),
+    accent = Color(0xFF1956C5),
+    divider = Color(0x1B2E436C),
+    pressedOverlay = Color(0x123761A8),
+    badgeBackground = Color(0xFFE6EFFF),
 )
 
-val DarkPaletteBlurred = DarkPalette.copy(
-    scrimTop = Color(0xA6101014),
-    scrimBottom = Color(0x8C101014),
+private val DarkPaletteBlurred = DarkPalette.copy(
+    scrimTop = Color(0xDE10192E),
+    scrimBottom = Color(0xC50A1220),
 )
 
-val LightPaletteBlurred = LightPalette.copy(
-    scrimTop = Color(0xA6F2F2F7),
-    scrimBottom = Color(0x8CF2F2F7),
+private val LightPaletteBlurred = LightPalette.copy(
+    scrimTop = Color(0xE0E3EEFF),
+    scrimBottom = Color(0xD6EEF0FB),
 )
 
 val LocalSpotlightPalette = staticCompositionLocalOf { DarkPalette }
@@ -123,20 +125,27 @@ fun SpotlightTheme(
         blurEnabled -> LightPaletteBlurred
         else -> LightPalette
     }
+    SideEffect {
+        val window = (context as? Activity)?.window ?: return@SideEffect
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
+    }
     val scheme = if (dark) {
         darkColorScheme(
             primary = palette.accent,
-            onPrimary = Color.White,
-            background = Color(0xFF101014),
+            onPrimary = Color(0xFF0C2348),
+            background = Color(0xFF0E1627),
             onBackground = palette.textPrimary,
-            surface = Color(0xFF1A1A1F),
+            surface = Color(0xFF1C273B),
             onSurface = palette.textPrimary,
         )
     } else {
         lightColorScheme(
             primary = palette.accent,
             onPrimary = Color.White,
-            background = Color(0xFFF2F2F7),
+            background = Color(0xFFF0F4FB),
             onBackground = palette.textPrimary,
             surface = Color.White,
             onSurface = palette.textPrimary,

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.Spotlight.Transparent" parent="@style/Theme.Spotlight.Base">
+    <style name="Theme.Spotlight.Transparent" parent="@style/Base.Theme.Spotlight">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:colorBackground">@android:color/transparent</item>

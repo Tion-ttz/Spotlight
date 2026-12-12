@@ -1,110 +1,7 @@
 package com.spotlight.app.search
 
-import android.content.Context
-import android.util.LruCache
 import org.json.JSONArray
 import org.json.JSONObject
-
-/** 离线词条：英文 -> 中文，同时可反查。 */
-data class OfflineWord(
-    val word: String,
-    val phonetic: String,
-    val partOfSpeech: String,
-    val meaning: String,
-    val example: String,
-)
-
-/**
- * 离线词典。默认读内置 assets/offline_dictionary.json；
- * 如果用户导入了其它词库文件（[packPath]），则优先使用该文件。
- */
-class OfflineDictionary(context: Context, private val packPath: String? = null) {
-
-    private val appContext = context.applicationContext
-
-    private val entries: List<OfflineWord> by lazy { load() }
-
-    private val cache = LruCache<String, List<OfflineWord>>(64)
-
-    fun lookup(query: String, limit: Int = 6): List<OfflineWord> {
-        val q = query.trim().lowercase()
-        if (q.isEmpty()) return emptyList()
-        cache.get(q)?.let { return it }
-
-        val scored = ArrayList<Pair<Int, OfflineWord>>()
-        for (entry in entries) {
-            val score = scoreEntry(q, entry)
-            if (score > 0) scored += score to entry
-        }
-        val result = scored
-            .sortedWith(compareByDescending<Pair<Int, OfflineWord>> { it.first }.thenBy { it.second.word.length })
-            .take(limit)
-            .map { it.second }
-        cache.put(q, result)
-        return result
-    }
-
-    fun exact(query: String): OfflineWord? {
-        val q = query.trim().lowercase()
-        return entries.firstOrNull { it.word.lowercase() == q }
-    }
-
-    fun size(): Int = entries.size
-
-    private fun scoreEntry(q: String, entry: OfflineWord): Int {
-        val word = entry.word.lowercase()
-        var score = 0
-        if (word == q) score = 1000
-        else if (word.startsWith(q)) score = 860 - (word.length - q.length).coerceAtMost(60)
-        else if (word.contains(q)) score = 720 - word.indexOf(q).coerceAtMost(60)
-        else if (entry.meaning.contains(q)) score = 640
-        else if (entry.meaning.lowercase().contains(q)) score = 620
-        else if (q.length >= 2 && entry.example.lowercase().contains(q)) score = 400
-
-        // 中文查询：优先中文释义完全命中
-        if (score > 0 && entry.meaning.replace(" ", "") == q.replace(" ", "")) score += 80
-        return score
-    }
-
-    private fun load(): List<OfflineWord> {
-        return try {
-            val text = readPackText()
-            val root = JSONObject(text)
-            val array: JSONArray = root.optJSONArray("entries") ?: return emptyList()
-            buildList(array.length()) {
-                for (i in 0 until array.length()) {
-                    val row = array.optJSONArray(i) ?: continue
-                    val word = row.optString(0).trim()
-                    if (word.isEmpty()) continue
-                    add(
-                        OfflineWord(
-                            word = word,
-                            phonetic = row.optString(1),
-                            partOfSpeech = row.optString(2),
-                            meaning = row.optString(3),
-                            example = row.optString(4, ""),
-                        )
-                    )
-                }
-            }
-        } catch (_: Exception) {
-            emptyList()
-        }
-    }
-
-    /** 优先读取用户导入的词库文件，读不到再退回内置词库。 */
-    private fun readPackText(): String {
-        if (!packPath.isNullOrBlank()) {
-            val file = java.io.File(packPath)
-            if (file.exists() && file.length() > 0) {
-                runCatching { return file.readText(Charsets.UTF_8) }
-            }
-        }
-        return appContext.assets.open("offline_dictionary.json")
-            .bufferedReader(Charsets.UTF_8)
-            .use { it.readText() }
-    }
-}
 
 data class OnlineDefinition(val definition: String, val example: String?)
 
@@ -133,7 +30,7 @@ object YoudaoDictionary {
     internal fun parse(body: String, query: String): OnlineWord? {
         return try {
             val root = JSONObject(body)
-            parseEc(root, query) ?: parseFanyi(root)
+            parseEc(root, query) ?: parseFanyi(root, query)
         } catch (_: Exception) {
             null
         }
@@ -149,16 +46,16 @@ object YoudaoDictionary {
         val trs = entry.optJSONArray("trs") ?: return null
 
         val senses = mutableListOf<OnlineSense>()
-        for (i in 0 until trs.length()) {
+        for (i in 0 until minOf(8, trs.length())) {
             val tr = trs.optJSONObject(i)?.optJSONArray("tr") ?: continue
             val definitions = mutableListOf<OnlineDefinition>()
             var partOfSpeech = ""
-            for (j in 0 until tr.length()) {
+            for (j in 0 until minOf(4, tr.length())) {
                 val items = tr.optJSONObject(j)
                     ?.optJSONObject("l")
                     ?.optJSONArray("i") ?: continue
-                for (k in 0 until items.length()) {
-                    var text = items.optString(k).trim()
+                for (k in 0 until minOf(4, items.length())) {
+                    var text = (items.opt(k) as? String)?.trim()?.take(1024) ?: continue
                     if (text.isEmpty()) continue
                     val match = posPattern.find(text)
                     if (match != null) {
@@ -175,10 +72,10 @@ object YoudaoDictionary {
     }
 
     /** 短语/句子：jsonapi 的 fanyi.tran 给出整句译文。 */
-    private fun parseFanyi(root: JSONObject): OnlineWord? {
-        val tran = root.optJSONObject("fanyi")?.optString("tran")?.takeIf { it.isNotBlank() } ?: return null
+    private fun parseFanyi(root: JSONObject, query: String): OnlineWord? {
+        val tran = (root.optJSONObject("fanyi")?.opt("tran") as? String)?.take(1024)?.takeIf { it.isNotBlank() } ?: return null
         return OnlineWord(
-            word = "",
+            word = query,
             phonetic = null,
             senses = listOf(OnlineSense("", listOf(OnlineDefinition(tran, null)))),
             provider = "有道翻译",
@@ -233,53 +130,6 @@ object DictionaryApi {
     }
 }
 
-/** 合并离线 + 在线两路查词结果。 */
-class DictionaryRepository(context: Context, private val prefs: com.spotlight.app.core.Prefs) {
-
-    private val offline = OfflineDictionary(context, prefs.dictionaryPackPath)
-    private val onlineCache = LruCache<String, OnlineWord?>(64)
-
-    fun offlineMatches(query: String): List<OfflineWord> = offline.lookup(query)
-
-    /** 只查本地，立即返回，不等网络。 */
-    fun offlineLookup(query: String): DictionaryLookup {
-        val local = offline.lookup(query)
-        val exact = local.firstOrNull()?.takeIf { it.word.equals(query.trim(), ignoreCase = true) }
-        return DictionaryLookup(
-            query = query,
-            offline = local,
-            online = null,
-            primary = exact ?: local.firstOrNull(),
-        )
-    }
-
-    /** 「词语解释」的本地部分：立即返回，不等网络。 */
-    fun explainOffline(query: String): WordExplanation? {
-        val hit = offline.exact(query) ?: offline.lookup(query, limit = 1).firstOrNull() ?: return null
-        return hit.toExplanation()
-    }
-
-    /** 只查在线（有道优先，失败回退 dictionaryapi.dev）。 */
-    suspend fun onlineLookup(query: String): OnlineWord? {
-        val trimmed = query.trim()
-        if (trimmed.isEmpty() || trimmed.length > 40) return null
-        val key = trimmed.lowercase()
-        onlineCache.get(key)?.let { return it }
-        val result = YoudaoDictionary.lookup(trimmed) ?: DictionaryApi.lookup(trimmed)
-        if (result != null) onlineCache.put(key, result)
-        return result
-    }
-
-    fun shouldQueryOnline(query: String): Boolean {
-        val trimmed = query.trim()
-        return prefs.dictionaryMode != com.spotlight.app.core.DictionaryMode.OFFLINE_ONLY &&
-            trimmed.length >= 2 &&
-            trimmed.length <= 40
-    }
-
-    fun wordCount(): Int = offline.size()
-}
-
 /** 把离线词条转成「词语解释」：中文多义按「；」拆开，读起来更像完整解释。 */
 internal fun OfflineWord.toExplanation(): WordExplanation {
     val parts = meaning
@@ -320,6 +170,7 @@ internal fun mergeExplanation(
     return remote.copy(
         // 在线没给音标时沿用本地的
         phonetic = remote.phonetic ?: local.phonetic,
+        example = remote.example ?: local.example,
         loading = false,
     )
 }
