@@ -30,7 +30,7 @@ class SpotlightActivity : ComponentActivity() {
         window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         enableBackdropBlur()
         // 外部传入的文本只消费一次。旋转时保留 ViewModel，进程重建时不重放旧查询。
-        viewModel.open(if (savedInstanceState == null) extractQuery(intent) else null)
+        if (savedInstanceState == null) receive(intent, newIntent = false) else viewModel.open(null)
         setIntent(intent.cloneFilter())
         setContent {
             val state by viewModel.state.collectAsStateWithLifecycle()
@@ -48,7 +48,7 @@ class SpotlightActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        viewModel.open(extractQuery(intent), newIntent = true)
+        receive(intent, newIntent = true)
         focusRequest++
     }
 
@@ -60,6 +60,15 @@ class SpotlightActivity : ComponentActivity() {
     override fun onPause() {
         viewModel.pause()
         super.onPause()
+    }
+
+    private fun receive(intent: Intent, newIntent: Boolean) {
+        if (intent.action == Intent.ACTION_SEND) {
+            // 分享内容必须先由用户确认收藏。不可作为普通搜索词交给其它处理器。
+            viewModel.open(null, newIntent, sharedDraft(intent))
+        } else {
+            viewModel.open(extractQuery(intent), newIntent)
+        }
     }
 
     private fun enableBackdropBlur() {

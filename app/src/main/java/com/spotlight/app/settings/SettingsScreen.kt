@@ -97,6 +97,10 @@ internal fun SettingsScreen(model: SettingsViewModel, onBack: () -> Unit) {
                     SettingsGroup("搜索内容") {
                         SwitchRow("应用", search.apps, "名称、拼音、首字母或包名") { model.change { searchAppsEnabled = it } }
                         Line()
+                        SwitchRow("在「全部」中显示个人内容", state.includePersonal, "显示照片、收藏和应用共享的内容，关闭后可进入各自的分类搜索") {
+                            model.change { includePersonal = it }
+                        }
+                        Line()
                         SwitchRow("词典", search.dictionary, "$packLabel · $count") { model.change { dictionaryEnabled = it } }
                         Line()
                         SwitchRow("翻译", search.translation, "中英互译，点按英文单词查看释义") {
@@ -219,7 +223,7 @@ internal fun SettingsScreen(model: SettingsViewModel, onBack: () -> Unit) {
             "清除最近使用记录？", "固定应用会保留。", "清除", dismiss,
         ) { model.change { recentPackages = emptyList() } }
         Dialog.RESET -> ConfirmDialog(
-            "恢复默认设置？", "会清空固定应用、最近使用和手势自检记录，关闭悬浮把手并切回内置词库。已导入的文件会保留。",
+            "恢复默认设置？", "会清空固定应用、最近使用和手势自检记录，关闭悬浮把手并切回内置词库。词库文件、照片索引和收藏会保留，个人内容会重新显示在「全部」中。",
             "恢复默认", dismiss,
         ) { model.reset() }
         Dialog.PACKS -> PackDialog(model, dismiss) {

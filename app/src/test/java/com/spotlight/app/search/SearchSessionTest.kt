@@ -105,6 +105,39 @@ class SearchSessionTest {
         assertTrue(fake.requests.toString(), fake.requests.isEmpty())
     }
 
+    @Test fun earlyAppNamesAreSearchableWithoutSendingPinyinToATranslator() = runTest {
+        val search = SearchSession(this, fake) {}
+        search.awaitAppIndex()
+        val item = AppEntry("org.chat", "微信")
+        search.setApps(listOf(item), ready = false)
+        search.search("微信", automatic, false)
+        assertEquals(item, search.results.apps.single().entry)
+        search.search("weixin", automatic, false)
+        advanceUntilIdle()
+        assertTrue(fake.requests.isEmpty())
+        search.setApps(listOf(item.copy(pinyin = "wei xin")))
+        assertEquals(item.packageName, search.results.apps.single().entry.packageName)
+        advanceUntilIdle()
+        assertTrue(fake.requests.isEmpty())
+    }
+
+    @Test fun matchingPersonalDataNeverStartsAnAutomaticRequest() = runTest {
+        var safe = false
+        val search = SearchSession(this, fake, canAutoSend = { safe }) {}
+        search.search("hello", automatic, false)
+        advanceUntilIdle()
+        search.explain("hello")
+        advanceUntilIdle()
+        assertTrue(fake.requests.isEmpty())
+        search.defineOnline()
+        advanceUntilIdle()
+        assertEquals(listOf("define hello"), fake.requests)
+        safe = true
+        search.search("apple", automatic, false)
+        advanceUntilIdle()
+        assertEquals(listOf("define hello", "define apple"), fake.requests)
+    }
+
     @Test fun disablingAllLanguageModulesSkipsWork() = runTest {
         val search = SearchSession(this, fake) {}
         search.search("hello", automatic.copy(dictionary = false, translation = false), false)

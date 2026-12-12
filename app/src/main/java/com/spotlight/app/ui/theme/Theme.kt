@@ -6,6 +6,7 @@ import android.os.Build
 import android.view.WindowManager
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -140,6 +141,11 @@ fun SpotlightTheme(
             onBackground = palette.textPrimary,
             surface = Color(0xFF1C273B),
             onSurface = palette.textPrimary,
+            surfaceContainerHigh = Color(0xFF25344C),
+            surfaceContainerHighest = Color(0xFF33445F),
+            onSurfaceVariant = palette.textSecondary,
+            outline = Color(0xFF889BB8),
+            outlineVariant = Color(0xFF465777),
         )
     } else {
         lightColorScheme(
@@ -149,9 +155,14 @@ fun SpotlightTheme(
             onBackground = palette.textPrimary,
             surface = Color.White,
             onSurface = palette.textPrimary,
+            surfaceContainerHigh = Color(0xFFF9FBFF),
+            surfaceContainerHighest = Color(0xFFDFE8F7),
+            onSurfaceVariant = palette.textSecondary,
+            outline = Color(0xFF7688A4),
+            outlineVariant = Color(0xFFCDD8E9),
         )
     }
-    CompositionLocalProvider(LocalSpotlightPalette provides palette) {
+    CompositionLocalProvider(LocalSpotlightPalette provides palette, LocalContentColor provides palette.textPrimary) {
         MaterialTheme(
             colorScheme = scheme,
             typography = SpotlightTypography,

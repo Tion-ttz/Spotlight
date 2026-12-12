@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="share_image_to_spotlight">用 Spotlight 提取文字</string>
+    <string name="share_to_spotlight">收藏到 Spotlight</string>
     <string name="app_name">Spotlight</string>
     <string name="settings_title">Spotlight 设置</string>
-    <string name="search_hint">搜索应用、查词或计算</string>
+    <string name="search_hint">搜应用、照片、收藏或查词</string>
     <string name="cancel">取消</string>
     <string name="clear">清除</string>
     <string name="search">搜索</string>

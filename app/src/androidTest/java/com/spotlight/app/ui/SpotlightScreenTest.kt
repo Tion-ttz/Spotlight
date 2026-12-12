@@ -3,15 +3,16 @@ package com.spotlight.app.ui
 import android.app.SearchManager
 import android.content.Intent
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.lifecycle.ViewModelProvider
 import com.spotlight.app.core.Prefs
+import com.spotlight.app.content.SearchSection
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -62,14 +63,55 @@ class SpotlightScreenTest {
     }
 
     @Test fun offlineWordExplanationCanBeOpenedAndClosed() {
+        val model = ViewModelProvider(compose.activity)[SpotlightViewModel::class.java]
         compose.onNode(hasSetTextAction()).performTextReplacement("hello")
         compose.waitUntil(timeoutMillis = 60_000) {
-            compose.onAllNodesWithText("解释").fetchSemanticsNodes().isNotEmpty()
+            model.state.value.results.dictionary?.primary?.word == "hello"
         }
         compose.onNodeWithText("解释").performClick()
         compose.onNodeWithText("词语解释").assertIsDisplayed()
         compose.onNodeWithContentDescription("收起解释").performClick()
         compose.onNodeWithText("词语解释").assertDoesNotExist()
+    }
+
+    @Test fun switchingPrivateSectionsPreservesInputAndHidesRemoteActions() {
+        val model = ViewModelProvider(compose.activity)[SpotlightViewModel::class.java]
+        compose.onNode(hasSetTextAction()).performTextReplacement("hello")
+        compose.onNodeWithText("照片").performClick().assertIsSelected()
+        compose.onNodeWithText("在线查词").assertDoesNotExist()
+        compose.onNodeWithText("在线翻译").assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(SearchSection.PHOTOS, model.state.value.section)
+            assertEquals("hello", model.state.value.query)
+            assertFalse(model.state.value.results.hasAnything)
+        }
+        compose.onNodeWithText("收藏").performClick().assertIsSelected()
+        compose.onNodeWithText("全部").performClick().assertIsSelected()
+        compose.waitUntil(timeoutMillis = 60_000) {
+            model.state.value.results.dictionary?.primary?.word == "hello"
+        }
+        compose.onNodeWithText("解释").assertExists()
+    }
+
+    @Test fun sharedTextRequiresConfirmationAndIsNeverTreatedAsAQuery() {
+        val activity = compose.activity
+        val model = ViewModelProvider(activity)[SpotlightViewModel::class.java]
+        compose.waitUntil(timeoutMillis = 30_000) { model.library.state.value.ready }
+        val saved = model.library.state.value.info.saved
+        compose.runOnUiThread {
+            activity.startActivity(SpotlightActivity.intent(activity).apply {
+                action = Intent.ACTION_SEND
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, "example note")
+            })
+        }
+        compose.waitUntil(timeoutMillis = 30_000) { model.state.value.draft?.body == "example note" }
+        compose.onNodeWithText("收藏到 Spotlight").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals("", model.state.value.query)
+            assertEquals(saved, model.library.state.value.info.saved)
+            assertFalse(model.state.value.results.hasAnything)
+        }
     }
 
     @Test fun repeatedIntentsRefreshAndClearTheSameWindow() {

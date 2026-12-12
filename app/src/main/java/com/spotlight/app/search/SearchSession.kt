@@ -45,6 +45,7 @@ internal class AndroidSearchSources(private val packs: DictionaryPacks) : Search
 internal class SearchSession(
     private val scope: CoroutineScope,
     private val sources: SearchSources,
+    private val canAutoSend: () -> Boolean = { true },
     private val onResults: (SpotlightResults) -> Unit,
 ) {
     private var policy = SearchPolicy("", SearchOptions(), external = false)
@@ -97,7 +98,7 @@ internal class SearchSession(
             )
             if (allowAutomatic) {
                 delay(450)
-                if (!allowAutomatic || (options.apps && indexPending) ||
+                if (!allowAutomatic || !canAutoSend() || (options.apps && indexPending) ||
                     results.apps.firstOrNull()?.score?.let { it >= 780 } == true
                 ) return@launch
                 if (results.dictionaryState == RemoteState.AVAILABLE) defineOnline()
@@ -112,8 +113,8 @@ internal class SearchSession(
     }
 
     /** 冷启动期间已经输入的查询也会匹配新索引，不重新提交词典或翻译请求。 */
-    fun setApps(entries: List<AppEntry>) {
-        indexPending = false
+    fun setApps(entries: List<AppEntry>, ready: Boolean = true) {
+        indexPending = !ready
         apps = entries
         val matches = if (policy.options.apps) AppSearch.search(policy.query, apps) else emptyList()
         publish(results.copy(apps = matches))
@@ -166,7 +167,7 @@ internal class SearchSession(
             val combined = mergeExplanation(local ?: WordExplanation(word), existing)
             val remote = if (existing != null) RemoteState.SUCCESS else availability(policy.canExplainOnline(word))
             publish(results.copy(explanation = combined.copy(onlineState = remote)))
-            if (remote == RemoteState.AVAILABLE && allowAutomatic && policy.options.dictionary) explainOnline()
+            if (remote == RemoteState.AVAILABLE && allowAutomatic && canAutoSend() && policy.options.dictionary) explainOnline()
         }
     }
 

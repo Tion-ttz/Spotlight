@@ -26,6 +26,7 @@ internal data class SettingsState(
     val theme: ThemeMode,
     val search: SearchOptions,
     val suggestions: Boolean,
+    val includePersonal: Boolean,
     val recent: Boolean,
     val recentCount: Int,
     val floating: Boolean,
@@ -59,7 +60,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun readSettings() = SettingsState(
-        prefs.themeMode, prefs.searchOptions(), prefs.showSuggestions, prefs.showRecents,
+        prefs.themeMode, prefs.searchOptions(), prefs.showSuggestions, prefs.includePersonal, prefs.showRecents,
         prefs.recentPackages.size, prefs.floatingHandleEnabled, prefs.hapticFeedback, prefs.searchAliasEnabled,
     )
 

@@ -1,6 +1,7 @@
 package com.spotlight.app
 
 import android.app.Application
+import com.spotlight.app.content.PersonalLibrary
 import com.spotlight.app.core.Prefs
 import com.spotlight.app.core.SearchIntegration
 import com.spotlight.app.search.AppRepository
@@ -14,6 +15,7 @@ class SpotlightApp : Application() {
     val apps by lazy { AppRepository(this) }
     val dictionaries by lazy { DictionaryPacks(this) }
     internal val diagnostics by lazy { HookDiagnostics(this) }
+    internal val library by lazy { PersonalLibrary(this) }
 
     override fun onCreate() {
         super.onCreate()

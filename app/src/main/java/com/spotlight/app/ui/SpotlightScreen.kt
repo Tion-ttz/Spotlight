@@ -39,7 +39,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
@@ -55,6 +56,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.spotlight.app.R
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.spotlight.app.content.SearchSection
 import com.spotlight.app.search.AppEntry
 import com.spotlight.app.search.HomeApps
 import com.spotlight.app.search.SearchOptions
@@ -74,9 +77,15 @@ internal fun SpotlightScreen(
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = remember { FocusRequester() }
     val list = rememberLazyListState()
-    val compact = LocalConfiguration.current.screenHeightDp < 520
+    val density = LocalDensity.current
+    val height = LocalWindowInfo.current.containerSize.height
+    val compact = height < with(density) { 520.dp.roundToPx() }
+    val shortWindow = height - WindowInsets.ime.getBottom(density) < with(density) { 315.dp.roundToPx() }
     var selected by remember(focusRequest) { mutableStateOf<AppEntry?>(null) }
-    var clearHistory by remember { mutableStateOf(false) }
+    var clearHistory by remember(focusRequest) { mutableStateOf(false) }
+    val content by viewModel.content.state.collectAsStateWithLifecycle()
+    val library by viewModel.library.state.collectAsStateWithLifecycle()
+    val dialogs = remember(focusRequest) { ContentDialogs() }
     val actions = AppActions(
         revision = state.iconRevision,
         iconFor = viewModel::icon,
@@ -87,12 +96,17 @@ internal fun SpotlightScreen(
         menu = { selected = it },
     )
 
-    LaunchedEffect(focusRequest) {
-        focus.requestFocus()
-        keyboard?.show()
+    LaunchedEffect(focusRequest, state.draft?.external) {
+        if (state.draft == null) {
+            focus.requestFocus()
+            keyboard?.show()
+        }
     }
-    LaunchedEffect(state.query, state.results.explanation?.word) {
+    LaunchedEffect(state.query, state.section, state.results.explanation?.word, content.similarTo?.uri) {
         list.scrollToItem(0)
+    }
+    BackHandler(enabled = state.section != SearchSection.ALL) {
+        if (content.similarTo != null) viewModel.content.findSimilar(null) else viewModel.select(SearchSection.ALL)
     }
     BackHandler(enabled = state.results.explanation != null) { viewModel.dismissExplanation() }
 
@@ -106,14 +120,16 @@ internal fun SpotlightScreen(
             },
         contentAlignment = Alignment.TopCenter,
     ) {
-        Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { onDismiss() } })
-        Column(
+        if (state.draft?.external != true) {
+            Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { onDismiss() } })
+        }
+        if (state.draft?.external != true) Column(
             Modifier.displayCutoutPadding().statusBarsPadding().navigationBarsPadding().imePadding()
                 .widthIn(max = 620.dp).fillMaxWidth().padding(horizontal = Dimen.ScreenHorizontalPadding),
         ) {
             Spacer(Modifier.height(if (compact) 6.dp else 22.dp))
             SearchField(
-                state.query, focus, onChange = viewModel::onQueryChanged,
+                state.query, state.section, focus, onChange = viewModel::onQueryChanged,
                 onClear = {
                     viewModel.onQueryChanged("")
                     focus.requestFocus()
@@ -122,18 +138,29 @@ internal fun SpotlightScreen(
                 onSettings = onOpenSettings,
                 onSearch = {
                     val match = state.results.apps.firstOrNull()
-                    if (match != null && state.results.calculation == null) actions.open(match.entry)
+                    if (state.section == SearchSection.ALL && match != null && state.results.calculation == null) actions.open(match.entry)
                     else keyboard?.hide()
                 },
             )
-            Spacer(Modifier.height(if (compact) 8.dp else 16.dp))
+            Spacer(Modifier.height(if (compact) 5.dp else 9.dp))
+            val selectSection: (SearchSection) -> Unit = { tab ->
+                if (state.query.isBlank() && tab != SearchSection.ALL) keyboard?.hide()
+                viewModel.select(tab)
+            }
+            if (!shortWindow) {
+                SectionStrip(state.section, selectSection)
+                Spacer(Modifier.height(if (compact) 6.dp else 12.dp))
+            }
             LazyColumn(
                 state = list,
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(Dimen.SectionSpacing),
                 contentPadding = PaddingValues(bottom = 24.dp),
             ) {
-                if (state.query.isBlank()) {
+                if (shortWindow) item("tabs") { SectionStrip(state.section, selectSection) }
+                if (state.section != SearchSection.ALL) {
+                    contentSections(state, viewModel, dialogs, content, library, actions)
+                } else if (state.query.isBlank()) {
                     if (state.home.pinned.isNotEmpty()) {
                         item("pinned") {
                             SectionHeader(stringResource(R.string.pinned_apps), stringResource(R.string.pinned_help))
@@ -157,9 +184,11 @@ internal fun SpotlightScreen(
                     }
                     item("examples") { Examples(state.options, viewModel::onQueryChanged, onOpenSettings) }
                 } else {
-                    searchResults(state, viewModel, actions)
+                    searchResults(state, viewModel, actions, content.hasContent || content.localLoading || content.sharedLoading) {
+                        contentSections(state, viewModel, dialogs, content, library, actions)
+                    }
                 }
-                if (state.appLoadFailed) {
+                if (state.appLoadFailed && state.section == SearchSection.ALL) {
                     item("app_error") {
                         SpotlightCard {
                             SpotlightRow(onClick = viewModel::retryApps) {
@@ -171,6 +200,8 @@ internal fun SpotlightScreen(
             }
         }
     }
+
+    key(focusRequest) { LibraryDialogs(dialogs, viewModel, library, state.draft, onDismiss) }
 
     selected?.let { app ->
         AppMenu(
@@ -200,6 +231,7 @@ internal fun SpotlightScreen(
 @Composable
 private fun SearchField(
     query: String,
+    section: SearchSection,
     focus: FocusRequester,
     onChange: (String) -> Unit,
     onClear: () -> Unit,
@@ -207,7 +239,12 @@ private fun SearchField(
     onSearch: () -> Unit,
 ) {
     val palette = LocalSpotlightPalette.current
-    val hint = stringResource(R.string.search_hint)
+    val hint = when (section) {
+        SearchSection.ALL -> stringResource(R.string.search_hint)
+        SearchSection.PHOTOS -> "照片里的文字、颜色、日期"
+        SearchSection.APPS -> "在应用里搜索"
+        SearchSection.SAVED -> "搜笔记、链接和标题"
+    }
     val fieldLabel = stringResource(R.string.search)
     val keyboard = LocalSoftwareKeyboardController.current
     var editing by remember { mutableStateOf(TextFieldValue(query, TextRange(query.length))) }

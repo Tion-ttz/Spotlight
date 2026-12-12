@@ -56,6 +56,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(KEY_APPS, true)
         set(value) = sp.edit().putBoolean(KEY_APPS, value).apply()
 
+    /** 关闭后仍然可以从照片、应用内和收藏各自的入口访问。 */
+    var includePersonal: Boolean
+        get() = sp.getBoolean(KEY_PERSONAL, true)
+        set(value) = sp.edit().putBoolean(KEY_PERSONAL, value).apply()
+
     var dictionaryEnabled: Boolean
         get() = sp.getBoolean(KEY_DICT, true)
         set(value) = sp.edit().putBoolean(KEY_DICT, value).apply()
@@ -147,6 +152,7 @@ class Prefs(context: Context) {
         private const val KEY_THEME = "theme_mode"
         private const val KEY_ENGINE = "search_engine"
         private const val KEY_APPS = "feature_apps"
+        private const val KEY_PERSONAL = "include_personal"
         private const val KEY_DICT = "feature_dictionary"
         private const val KEY_TRANSLATE = "feature_translation"
         private const val KEY_CALC = "feature_calculator"

@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -45,10 +46,19 @@ class AppRepository(private val context: Context) {
         )
     }
 
-    suspend fun apps(): List<AppEntry> = mutex.withLock {
+    /** 先显示应用名称和包名。较慢的 ICU 拼音初始化不会阻塞首页或中文搜索。 */
+    suspend fun apps(onNamesReady: (List<AppEntry>) -> Unit): List<AppEntry> = mutex.withLock {
         cached?.let { return it }
         val version = revision.value
-        val entries = withContext(Dispatchers.IO) { loadApps() }
+        val names = withContext(Dispatchers.IO) { loadApps() }
+        onNamesReady(names)
+        val entries = withContext(Dispatchers.Default) {
+            names.map { entry ->
+                ensureActive()
+                val pinyin = Pinyin.of(entry.label)
+                if (pinyin.isEmpty()) entry else entry.copy(pinyin = pinyin)
+            }
+        }
         if (version == revision.value) cached = entries
         entries
     }
@@ -89,7 +99,7 @@ class AppRepository(private val context: Context) {
                 val packageName = info.activityInfo.packageName
                 val label = runCatching { info.loadLabel(pm)?.toString()?.trim() }.getOrNull()
                     ?.takeIf(String::isNotBlank)?.take(128) ?: packageName
-                AppEntry(packageName, label, Pinyin.of(label))
+                AppEntry(packageName, label)
             }
             .sortedBy(AppEntry::normalized)
             .toList()

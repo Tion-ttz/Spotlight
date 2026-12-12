@@ -52,6 +52,8 @@ internal fun LazyListScope.searchResults(
     state: SpotlightUiState,
     viewModel: SpotlightViewModel,
     actions: AppActions,
+    hasContent: Boolean,
+    personalSections: LazyListScope.() -> Unit,
 ) {
     val results = state.results
     val query = results.query
@@ -83,6 +85,7 @@ internal fun LazyListScope.searchResults(
         item("app_loading") { SpotlightCard { LoadingRow("正在整理应用…") } }
     }
 
+    personalSections()
     if (results.dictionaryFallback) {
         item("fallback") {
             Text(stringResource(R.string.offline_notice), color = LocalSpotlightPalette.current.textSecondary, fontSize = 13.sp)
@@ -144,7 +147,7 @@ internal fun LazyListScope.searchResults(
             }
         }
     }
-    if (!results.hasAnything && state.appsReady && !state.appLoadFailed && !results.localLoading &&
+    if (!hasContent && !results.hasAnything && state.appsReady && !state.appLoadFailed && !results.localLoading &&
         !results.dictionaryLoading && !results.translationLoading && !dictionaryAction && !translationAction && !options.web
     ) {
         item("empty") { EmptyState(stringResource(R.string.no_results), stringResource(R.string.no_results_hint)) }
