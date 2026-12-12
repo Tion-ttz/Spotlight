@@ -30,6 +30,10 @@ internal suspend fun searchDestinations(context: Context): List<SearchDestinatio
             if (!activity.exported || !activity.enabled || !activity.permission.isNullOrBlank() ||
                 activity.packageName == context.packageName
             ) return@mapNotNull null
+            // 过滤系统内部的无界面处理器。非默认搜索入口应属于用户能启动的应用。
+            if (!resolved.isDefault && pm.getLaunchIntentForPackage(activity.packageName) == null) {
+                return@mapNotNull null
+            }
             val label = runCatching { resolved.loadLabel(pm).toString().trim() }.getOrNull()
                 ?.takeIf { it.isNotBlank() }?.take(90) ?: activity.packageName
             SearchDestination(

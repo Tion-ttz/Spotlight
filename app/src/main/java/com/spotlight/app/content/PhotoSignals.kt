@@ -34,10 +34,7 @@ internal const val READY = 2
 internal const val PARTIAL = 3
 internal const val UNAVAILABLE = 4
 
-private val whitespace = Regex("\\s+")
 private val isoDate = Regex("""(\d{4})[-./年](\d{1,2})[-./月](\d{1,2})日?""")
-
-internal fun searchable(text: String) = text.lowercase().replace(whitespace, "")
 
 /** 使用本地日历计算相对日期，跨午夜、闰年或夏令时时也无需重建图片索引。 */
 internal data class PhotoQuery(
@@ -47,7 +44,7 @@ internal data class PhotoQuery(
 ) {
     companion object {
         fun parse(raw: String, today: LocalDate = LocalDate.now(), zone: ZoneId = ZoneId.systemDefault()): PhotoQuery {
-            var query = raw.trim().lowercase()
+            var query = foldVariants(raw).trim().lowercase()
             val monday = today.minusDays(today.dayOfWeek.value - 1L)
             val month = today.withDayOfMonth(1)
             val year = today.withDayOfYear(1)
@@ -77,7 +74,7 @@ internal data class PhotoQuery(
             if (range != null) {
                 query = query.drop(relative?.length ?: explicit!!.value.length).trimStart().removePrefix("的")
             }
-            val terms = query.split(whitespace).filter(String::isNotEmpty).distinct().take(10)
+            val terms = searchWords(query)
             return PhotoQuery(
                 terms,
                 range?.first?.atStartOfDay(zone)?.toInstant()?.toEpochMilli(),

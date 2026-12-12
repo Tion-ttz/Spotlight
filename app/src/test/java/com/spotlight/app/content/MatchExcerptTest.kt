@@ -17,6 +17,17 @@ class MatchExcerptTest {
         assertNull(excerpt("上海", listOf("")).highlight)
     }
 
+    @Test fun variantsAndFullWidthCharactersKeepTheDisplayedTextIntact() {
+        val text = "黃山日出 ０５：３０ 集合"
+        assertEquals("黄山日出05:30集合", searchable(text))
+        assertEquals("猫", searchable("貓"))
+        val excerpt = excerpt(text, listOf("黄山"))
+        assertEquals("黃山", excerpt.text.substring(excerpt.highlight!!))
+        assertEquals("０５：３０", excerpt(text, listOf("05:30")).run { this.text.substring(highlight!!) })
+        assertEquals(searchable("薴"), searchable(searchable("薴")))
+        assertEquals(listOf("时间", "abc"), searchWords("時間　ＡＢＣ"))
+    }
+
     @Test fun suggestionsOnlyUseAvailableLabelsAndAvoidRepeatingSynonyms() {
         val tags = listOf(localizedLabels("Cat"), localizedLabels("Dog"), listOf("截图", "文字", "白色", "竖屏"))
         val suggestions = photoSuggestions(tags)

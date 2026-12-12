@@ -21,10 +21,10 @@ internal data class LibraryInfo(
 
 /** 私有索引不保存原图。所有方法由资料库在后台调用，用户输入只作为 SQL 参数。 */
 internal class LibraryDb(context: Context, name: String = "spotlight_library.db") :
-    SQLiteOpenHelper(context, name, null, 1) {
+    SQLiteOpenHelper(context, name, null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE albums(uri TEXT PRIMARY KEY, name TEXT NOT NULL)")
+        db.execSQL("CREATE TABLE albums(uri TEXT PRIMARY KEY, name TEXT NOT NULL, keywords TEXT NOT NULL)")
         db.execSQL(
             """CREATE TABLE photos(
                 uri TEXT PRIMARY KEY, name TEXT NOT NULL, album TEXT NOT NULL,
@@ -42,7 +42,32 @@ internal class LibraryDb(context: Context, name: String = "spotlight_library.db"
         )
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE albums ADD COLUMN keywords TEXT NOT NULL DEFAULT ''")
+            // 只更新搜索用的副本，不重读照片或覆盖收藏、时间戳、队列进度。
+            for (table in listOf("albums", "photos", "saved")) {
+                val source = if (table == "albums") "name" else "keywords"
+                var last = 0L
+                while (true) {
+                    val batch = db.rawQuery(
+                        "SELECT rowid, $source FROM $table WHERE rowid > ? ORDER BY rowid LIMIT 32",
+                        arrayOf(last.toString()),
+                    ).rows { it.getLong(0) to it.getString(1) }
+                    if (batch.isEmpty()) break
+                    for ((id, original) in batch) {
+                        val key = searchable(original)
+                        if (table == "albums" || key != original) {
+                            db.update(
+                                table, ContentValues().apply { put("keywords", key) }, "rowid = ?", arrayOf(id.toString()),
+                            )
+                        }
+                    }
+                    last = batch.last().first
+                }
+            }
+        }
+    }
 
     fun info(): LibraryInfo {
         val db = readableDatabase
@@ -68,6 +93,7 @@ internal class LibraryDb(context: Context, name: String = "spotlight_library.db"
                 insertWithOnConflict("albums", null, ContentValues().apply {
                     put("uri", album.uri)
                     put("name", album.name)
+                    put("keywords", searchable(album.name))
                 }, SQLiteDatabase.CONFLICT_REPLACE)
                 val present = files.mapTo(hashSetOf()) { it.uri }
                 val missing = rawQuery("SELECT uri FROM photos WHERE album = ?", arrayOf(album.uri))
@@ -135,7 +161,7 @@ internal class LibraryDb(context: Context, name: String = "spotlight_library.db"
         for (word in query.terms) {
             // 文件夹名用当前值匹配。改名后无需重新识别整个目录。
             conditions += "(instr(keywords, ?) > 0 OR album IN " +
-                "(SELECT uri FROM albums WHERE instr(lower(replace(name, ' ', '')), ?) > 0))"
+                "(SELECT uri FROM albums WHERE instr(keywords, ?) > 0))"
             args += word
             args += word
         }
@@ -204,7 +230,7 @@ internal class LibraryDb(context: Context, name: String = "spotlight_library.db"
     }
 
     fun saved(query: String, limit: Int): List<SavedItem> {
-        val terms = query.trim().lowercase().split(Regex("\\s+")).filter(String::isNotBlank).distinct().take(10)
+        val terms = searchWords(query)
         val where = if (terms.isEmpty()) "1" else terms.joinToString(" AND ") { "instr(keywords, ?) > 0" }
         return readableDatabase.rawQuery(
             "SELECT id, title, body, created FROM saved WHERE $where ORDER BY created DESC, id DESC LIMIT ?",

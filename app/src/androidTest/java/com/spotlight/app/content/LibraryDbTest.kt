@@ -68,6 +68,28 @@ class LibraryDbTest {
         assertEquals(setOf("截图", "狗", "蓝色"), db.info().suggestions.toSet())
     }
 
+    @Test fun upgradesV1SearchKeysWithoutReplacingOriginalText() {
+        db.close()
+        app.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { old ->
+            old.execSQL("CREATE TABLE albums(uri TEXT PRIMARY KEY, name TEXT NOT NULL)")
+            old.execSQL("INSERT INTO albums VALUES('album', '相機')")
+            old.execSQL("CREATE TABLE photos(uri TEXT PRIMARY KEY, name TEXT, captured INTEGER, tags TEXT," +
+                " ocr TEXT, signature BLOB, album TEXT, state INTEGER, keywords TEXT)")
+            old.execSQL("INSERT INTO photos VALUES('photo', '黃山', 1, '', '黃山日出', NULL, 'album', 2, '黃山日出')")
+            old.execSQL("CREATE TABLE saved(id INTEGER PRIMARY KEY, title TEXT, body TEXT, created INTEGER, keywords TEXT)")
+            for (id in 1..65) {
+                old.execSQL("INSERT INTO saved VALUES($id, '筆記', '黃山０５：３０', $id, '筆記|黃山０５：３０')")
+            }
+            old.version = 1
+        }
+        db = LibraryDb(app, name)
+        assertEquals("黃山日出", db.photos(PhotoQuery.parse("相机 黄山"), 5).single().text)
+        val found = db.saved("笔记 黄山 05:30", 70)
+        assertEquals(65, found.size)
+        assertEquals("黃山０５：３０", found.first().body)
+        assertEquals(65L, found.first().savedAt)
+    }
+
     @Test fun partialResultsAreSearchableAndRetryable() {
         db.add(listOf(second))
         db.complete(second, 0, features.copy(partial = true))

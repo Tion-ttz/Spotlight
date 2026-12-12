@@ -4,10 +4,10 @@ package com.spotlight.app.content
 internal data class MatchExcerpt(val text: String, val highlight: IntRange? = null)
 
 internal fun excerpt(raw: String, terms: List<String>, before: Int = 12): MatchExcerpt {
-    val line = raw.replace(Regex("\\s+"), " ").trim()
-    val compact = line.replace(" ", "")
+    val line = raw.replace(whitespace, " ").trim()
+    val compact = foldVariants(line).replace(" ", "")
     val match = terms.asSequence().filter { it.isNotBlank() }.mapNotNull { term ->
-        val i = compact.indexOf(term, ignoreCase = true)
+        val i = compact.indexOf(foldVariants(term), ignoreCase = true)
         if (i >= 0) i until i + term.length else null
     }.minByOrNull { it.first } ?: return MatchExcerpt(line.take(180))
     var first = 0

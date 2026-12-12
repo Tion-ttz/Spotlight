@@ -91,7 +91,7 @@ private fun SavedGroup(items: List<SavedItem>, query: String, onOpen: (SavedItem
                     Text(item.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (item.body != item.title) {
                         val snippet = remember(item.body, query) {
-                            excerpt(item.body, query.trim().split(Regex("\\s+")).take(10))
+                            excerpt(item.body, searchWords(query))
                         }
                         Text(
                             snippet.annotated(),
